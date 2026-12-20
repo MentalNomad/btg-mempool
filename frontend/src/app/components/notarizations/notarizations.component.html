@@ -1,0 +1,74 @@
+<div class="container-xl notary-page">
+  <h1>Bitcoin Gold Notarizations</h1>
+  <p class="lead">Notarynet branch evidence and BTG block inclusion depth. Protocol source: <a href="https://btgofficial.org/wp-content/uploads/CCBN_Whitepaper_Draft.pdf" target="_blank" rel="noopener">CCBN draft</a>.</p>
+
+  <section class="card mb-3" *ngIf="data as view">
+    <div class="card-body">
+      <div class="d-flex flex-wrap justify-content-between">
+        <div><strong>Notarynet snapshot</strong><br><a [routerLink]="['/block' | relativeUrl, view.snapshot.hash]">{{ view.snapshot.height }} · {{ view.snapshot.hash }}</a></div>
+        <div><strong>Verified Core identity</strong><br>{{ view.network.chain }} · genesis {{ view.network.genesisHash }}<br>Challenge {{ view.network.challengeHash }}</div>
+      </div>
+      <div class="small text-muted mt-2">Validation: {{ view.validation }}. This labels the recorded header proof; it does not assert checkpoint/context validation or public-chain membership.</div>
+      <div *ngIf="view.status === 'syncing'" class="alert alert-info mt-3 mb-0">Feed indexing is in progress. Next position: height {{ view.progress?.nextHeight }}, offset {{ view.progress?.nextOffset }}. This is separate from BTG ancestry gaps reported by a lookup.</div>
+    </div>
+  </section>
+
+  <div *ngIf="loading" class="alert alert-secondary">Loading notarynet evidence…</div>
+  <div *ngIf="selectionNotice" class="alert alert-info">{{ selectionNotice }}</div>
+  <div *ngIf="error" class="alert alert-danger">{{ error }}</div>
+  <section class="card mb-3">
+    <div class="card-header">Look up a BTG block in the selected branch</div>
+    <div class="card-body">
+      <form class="lookup-controls" (ngSubmit)="lookup()">
+        <select class="form-control mr-2 mb-2" aria-label="Lookup type" [(ngModel)]="queryKind" name="queryKind"><option value="height">Height</option><option value="hash">Block hash</option></select>
+        <input class="form-control mr-2 mb-2 lookup-input" [(ngModel)]="query" name="query" [placeholder]="queryKind === 'height' ? 'BTG block height' : 'BTG block hash'">
+        <button class="btn btn-primary mb-2" type="submit">Look up</button>
+        <button class="btn btn-outline-secondary mb-2 ml-2" type="button" (click)="clearLookup()" [disabled]="!query">Clear lookup</button>
+        <button class="btn btn-outline-secondary mb-2 ml-2" type="button" (click)="useLatestBranch()">Follow latest branch</button>
+        <button class="btn btn-outline-secondary mb-2 ml-2" type="button" (click)="load()">Retry / refresh</button>
+      </form>
+      <div class="small text-muted" *ngIf="selectedChainHash">Pinned to branch anchor {{ selectedChainHash }}. Use “Follow latest branch” to remove the pin.</div>
+      <ng-container *ngIf="data?.lookup as result">
+        <div *ngIf="result.status === 'found'" class="alert alert-success mb-0">
+          <strong>BTG block {{ result.block.height }} · {{ result.block.hash }}</strong>
+          <div>Depth <strong>{{ result.block.depth }}</strong> · Notarized Weight <strong>{{ result.block.weight }}</strong> (Depth², WP={{ data?.weightingPower }})</div>
+          <div>First active inclusion: notarynet block {{ result.block.notaryHeight }} · <a [routerLink]="['/block' | relativeUrl, result.block.notaryHash]">{{ result.block.notaryHash }}</a></div>
+          <div>Transaction <a [routerLink]="['/tx' | relativeUrl, result.block.txid]">{{ result.block.txid }}</a> · output {{ result.block.vout }}</div>
+        </div>
+        <div *ngIf="result.status === 'gap'" class="alert alert-warning mb-0">BTG ancestry gap at height {{ result.height }}. Feed indexing progress is shown separately above.</div>
+        <div *ngIf="result.status === 'not_found'" class="alert alert-secondary mb-0">No notarization was found for this BTG block in the selected branch.</div>
+      </ng-container>
+    </div>
+  </section>
+
+  <section class="card mb-3" *ngIf="data as view">
+    <div class="card-header">Observed BTG branches ({{ view.totalChains }})</div>
+    <div class="card-body">
+      <div class="branch-list" *ngIf="view.chains.length; else noBranches">
+        <button type="button" class="btn btn-sm mr-2 mb-2" *ngFor="let branch of view.chains" [class.btn-primary]="view.selectedChain?.tipHash === branch.tipHash" [class.btn-outline-secondary]="view.selectedChain?.tipHash !== branch.tipHash" (click)="selectChain(branch.tipHash)">
+          {{ branch.tipHeight }} · {{ branch.tipHash | slice:0:12 }}… · {{ branch.noteCount }} notes<span *ngIf="!branch.historyComplete"> · ancestry gap</span>
+        </button>
+      </div>
+      <ng-template #noBranches><span class="text-muted">Branch tips will appear when feed indexing reaches the snapshot.</span></ng-template>
+      <div class="mt-2" *ngIf="view.totalChains > 50">
+        <button class="btn btn-sm btn-outline-secondary mr-2" (click)="pageChains(-1)" [disabled]="chainOffset === 0">Newer branches</button>
+        <button class="btn btn-sm btn-outline-secondary" (click)="pageChains(1)" [disabled]="chainOffset + 50 >= view.totalChains">Older branches</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" *ngIf="data as view">
+    <div class="card-header">Latest 50 notarizations · first inclusion order</div>
+    <div class="table-responsive"><table class="table table-sm table-hover mb-0">
+      <thead><tr><th>BTG block</th><th>Notarynet inclusion</th><th>Depth</th><th>Notarized Weight (Depth²)</th><th>Transaction</th></tr></thead>
+      <tbody><tr *ngFor="let note of view.notes">
+        <td>{{ note.height }} · {{ note.hash }}</td>
+        <td><a [routerLink]="['/block' | relativeUrl, note.notaryHash]">{{ note.notaryHeight }} · {{ note.notaryHash }}</a></td>
+        <td>{{ note.depth }}</td><td>{{ note.weight }}</td>
+        <td><a [routerLink]="['/tx' | relativeUrl, note.txid]">{{ note.txid }}</a> · {{ note.vout }}</td>
+      </tr></tbody>
+    </table></div>
+    <div class="card-body text-muted" *ngIf="!view.notes.length">No notes are available in this branch yet.</div>
+    <div class="card-footer small text-muted">Depth = snapshot height − first active inclusion height + 1. Weight is the exact decimal Depth² (WP={{ view.weightingPower }}). Recognition is excluded. Reorgs can retract the first active inclusion and change Weight.</div>
+  </section>
+</div>

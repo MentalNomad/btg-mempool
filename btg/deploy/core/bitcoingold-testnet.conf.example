@@ -1,0 +1,13 @@
+testnet=1
+server=1
+disablewallet=1
+txindex=1
+prune=0
+listen=0
+discover=0
+listenonion=0
+
+[test]
+rpcbind=127.0.0.1
+rpcallowip=127.0.0.1
+rpcport=18332

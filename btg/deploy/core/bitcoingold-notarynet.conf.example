@@ -1,0 +1,16 @@
+# Development challenge 51 must match BTG_NOTARYNET_CHALLENGE.
+chain=notarynet
+blocksigningchallenge=51
+server=1
+disablewallet=1
+txindex=1
+prune=0
+listen=0
+discover=0
+dnsseed=0
+listenonion=0
+
+[notarynet]
+rpcbind=127.0.0.1
+rpcallowip=127.0.0.1
+rpcport=38432

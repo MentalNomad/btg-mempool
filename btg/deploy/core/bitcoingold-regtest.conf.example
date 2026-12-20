@@ -1,0 +1,19 @@
+# Private BTG Core regtest backend for the BTG Mempool fork.
+# The pinned Core 21.3 binary creates its RPC cookie under regtest/.cookie.
+# Add a generated rpcauth entry locally when ElectrumX needs static credentials.
+regtest=1
+server=1
+disablewallet=1
+txindex=1
+prune=0
+listenonion=0
+discover=0
+dnsseed=0
+
+[regtest]
+connect=0
+listen=1
+bind=127.0.0.1:18390
+rpcbind=127.0.0.1
+rpcallowip=127.0.0.1
+rpcport=18389

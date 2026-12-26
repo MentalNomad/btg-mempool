@@ -189,6 +189,7 @@ export function uncompressDeltaChange(block: number, delta: MempoolBlockDeltaCom
 
 export function renderSats(value: number, network: string, mode: 'sats' | 'btc' | 'auto' = 'auto'): string {
   let prefix = '';
+  const currencyCode = typeof window !== 'undefined' && window['__env']?.CURRENCY_CODE === 'BTG' ? 'BTG' : 'BTC';
   switch (network) {
     case 'liquid':
       prefix = 'L';
@@ -200,12 +201,15 @@ export function renderSats(value: number, network: string, mode: 'sats' | 'btc' 
     case 'testnet4':
       prefix = 't';
       break;
+    case 'notarynet':
+      prefix = 'tn';
+      break;
     case 'signet':
       prefix = 's';
       break;
   }
   if (mode === 'btc' || (mode === 'auto' && value >= 1000000)) {
-    return `${amountShortenerPipe.transform(value / 100000000, 2)} ${prefix}BTC`;
+    return `${amountShortenerPipe.transform(value / 100000000, 2)} ${prefix}${currencyCode}`;
   } else {
     if (prefix.length) {
       prefix += '-';

@@ -87,7 +87,8 @@ export function isDERSig(w: string): boolean {
   // heuristic to detect probable DER signatures
   return (w.length >= 18
     && w.startsWith('30') // minimum DER signature length is 8 bytes + sighash flag (see https://mempool.space/testnet/tx/c6c232a36395fa338da458b86ff1327395a9afc28c5d2daa4273e410089fd433)
-    && ['01', '02', '03', '81', '82', '83'].includes(w.slice(-2)) // signature must end with a valid sighash flag
+    && (['01', '02', '03', '81', '82', '83'].includes(w.slice(-2))
+      || (isBtgConfiguration() && ['41', '42', '43', 'c1', 'c2', 'c3'].includes(w.slice(-2))))
     && (w.length === (2 * parseInt(w.slice(2, 4), 16)) + 6) // second byte encodes the combined length of the R and S components
   );
 }
@@ -156,7 +157,8 @@ export type SighashValue =
   (SighashFlag.ALL & SighashFlag.ANYONECANPAY) |
   (SighashFlag.NONE & SighashFlag.ANYONECANPAY) |
   (SighashFlag.SINGLE & SighashFlag.ANYONECANPAY) |
-  (SighashFlag.ALL & SighashFlag.NONE);
+  (SighashFlag.ALL & SighashFlag.NONE) |
+  0x41 | 0x42 | 0x43 | 0xc1 | 0xc2 | 0xc3;
 
 export const SighashLabels: Record<number, string> = {
   '0': 'SIGHASH_DEFAULT',
@@ -166,6 +168,14 @@ export const SighashLabels: Record<number, string> = {
   '129': 'SIGHASH_ALL | ACP',
   '130': 'SIGHASH_NONE | ACP',
   '131': 'SIGHASH_SINGLE | ACP',
+  ...(isBtgConfiguration() ? {
+    '65': 'SIGHASH_ALL | FORKID',
+    '66': 'SIGHASH_NONE | FORKID',
+    '67': 'SIGHASH_SINGLE | FORKID',
+    '193': 'SIGHASH_ALL | FORKID | ACP',
+    '194': 'SIGHASH_NONE | FORKID | ACP',
+    '195': 'SIGHASH_SINGLE | FORKID | ACP',
+  } : {}),
 };
 
 export interface SigInfo {
@@ -179,15 +189,15 @@ export class Sighash {
   }
 
   static isNone(val: SighashValue): boolean {
-    return (val & 0x7F) === SighashFlag.NONE;
+    return (val & 0x1F) === SighashFlag.NONE;
   }
 
   static isSingle(val: SighashValue): boolean {
-    return (val & 0x7F) === SighashFlag.SINGLE;
+    return (val & 0x1F) === SighashFlag.SINGLE;
   }
 
   static isAll(val: SighashValue): boolean {
-    return (val & 0x7F) === SighashFlag.ALL;
+    return (val & 0x1F) === SighashFlag.ALL;
   }
 
   static isDefault(val: SighashValue): boolean {
@@ -196,6 +206,9 @@ export class Sighash {
 }
 
 export function decodeSighashFlag(sighash: number): SighashValue {
+  if (isBtgConfiguration() && [0x41, 0x42, 0x43, 0xc1, 0xc2, 0xc3].includes(sighash)) {
+    return sighash as SighashValue;
+  }
   if (sighash >= 0 && sighash <= 0x03 || sighash > 0x80 && sighash <= 0x83) {
     return sighash as SighashValue;
   }
@@ -776,7 +789,10 @@ export function setLegacySighashFlags(flags: bigint, scriptsig_asm: string): big
 }
 
 export function setSighashFlags(flags: bigint, signature: string): bigint {
-  switch(signature.slice(-2)) {
+  const flag = signature.slice(-2);
+  const legacyFlag = isBtgConfiguration() && ['41', '42', '43', 'c1', 'c2', 'c3'].includes(flag)
+    ? (parseInt(flag, 16) & ~0x40).toString(16).padStart(2, '0') : flag;
+  switch (legacyFlag) {
     case '01': return flags | TransactionFlags.sighash_all;
     case '02': return flags | TransactionFlags.sighash_none;
     case '03': return flags | TransactionFlags.sighash_single;
@@ -1849,9 +1865,14 @@ export function addressToScriptPubKey(address: string, network: string): { scrip
   return { scriptPubKey: null, type };
 }
 
+function isBtgConfiguration(): boolean {
+  const runtimeEnv = typeof window !== 'undefined' ? window['__env'] : (globalThis as any).__env;
+  return runtimeEnv?.CURRENCY_CODE === 'BTG';
+}
+
 function p2pkh(pubKeyHash: string, network: string): string {
   const pubkeyHashArray = hexStringToUint8Array(pubKeyHash);
-  const version = ['testnet', 'testnet4', 'signet'].includes(network) ? 0x6f : 0x00;
+  const version = ['testnet', 'notarynet', 'testnet4', 'signet', 'regtest'].includes(network) ? 0x6f : (isBtgConfiguration() ? 0x26 : 0x00);
   const versionedPayload = Uint8Array.from([version, ...pubkeyHashArray]);
   const hash1 = new Hash().update(versionedPayload).digest();
   const hash2 = new Hash().update(hash1).digest();
@@ -1863,7 +1884,7 @@ function p2pkh(pubKeyHash: string, network: string): string {
 
 function p2sh(scriptHash: string, network: string): string {
   const scriptHashArray = hexStringToUint8Array(scriptHash);
-  const version = ['testnet', 'testnet4', 'signet'].includes(network) ? 0xc4 : 0x05;
+  const version = ['testnet', 'notarynet', 'testnet4', 'signet', 'regtest'].includes(network) ? 0xc4 : (isBtgConfiguration() ? 0x17 : 0x05);
   const versionedPayload = Uint8Array.from([version, ...scriptHashArray]);
   const hash1 = new Hash().update(versionedPayload).digest();
   const hash2 = new Hash().update(hash1).digest();
@@ -1875,7 +1896,7 @@ function p2sh(scriptHash: string, network: string): string {
 
 function p2wpkh(pubKeyHash: string, network: string): string {
   const pubkeyHashArray = hexStringToUint8Array(pubKeyHash);
-  const hrp = ['testnet', 'testnet4', 'signet'].includes(network) ? 'tb' : 'bc';
+  const hrp = network === 'notarynet' ? 'tnbtg' : (['testnet', 'testnet4', 'signet'].includes(network) ? (isBtgConfiguration() ? 'tbtg' : 'tb') : (network === 'regtest' ? (isBtgConfiguration() ? 'btgrt' : 'bcrt') : (isBtgConfiguration() ? 'btg' : 'bc')));
   const version = 0;
   const words = [version].concat(toWords(pubkeyHashArray));
   const bech32Address = bech32Encode(hrp, words);
@@ -1884,7 +1905,7 @@ function p2wpkh(pubKeyHash: string, network: string): string {
 
 function p2wsh(scriptHash: string, network: string): string {
   const scriptHashArray = hexStringToUint8Array(scriptHash);
-  const hrp = ['testnet', 'testnet4', 'signet'].includes(network) ? 'tb' : 'bc';
+  const hrp = network === 'notarynet' ? 'tnbtg' : (['testnet', 'testnet4', 'signet'].includes(network) ? (isBtgConfiguration() ? 'tbtg' : 'tb') : (network === 'regtest' ? (isBtgConfiguration() ? 'btgrt' : 'bcrt') : (isBtgConfiguration() ? 'btg' : 'bc')));
   const version = 0;
   const words = [version].concat(toWords(scriptHashArray));
   const bech32Address = bech32Encode(hrp, words);
@@ -1893,7 +1914,7 @@ function p2wsh(scriptHash: string, network: string): string {
 
 function p2tr(pubKey: string, network: string): string {
   const pubkeyArray = hexStringToUint8Array(pubKey);
-  const hrp = ['testnet', 'testnet4', 'signet'].includes(network) ? 'tb' : 'bc';
+  const hrp = network === 'notarynet' ? 'tnbtg' : (['testnet', 'testnet4', 'signet'].includes(network) ? (isBtgConfiguration() ? 'tbtg' : 'tb') : (network === 'regtest' ? (isBtgConfiguration() ? 'btgrt' : 'bcrt') : (isBtgConfiguration() ? 'btg' : 'bc')));
   const version = 1;
   const words = [version].concat(toWords(pubkeyArray));
   const bech32Address = bech32Encode(hrp, words, 'bech32m');
@@ -1902,7 +1923,7 @@ function p2tr(pubKey: string, network: string): string {
 
 function p2a(network: string): string {
   const pubkeyHashArray = hexStringToUint8Array('4e73');
-  const hrp = ['testnet', 'testnet4', 'signet'].includes(network) ? 'tb' : 'bc';
+  const hrp = network === 'notarynet' ? 'tnbtg' : (['testnet', 'testnet4', 'signet'].includes(network) ? (isBtgConfiguration() ? 'tbtg' : 'tb') : (network === 'regtest' ? (isBtgConfiguration() ? 'btgrt' : 'bcrt') : (isBtgConfiguration() ? 'btg' : 'bc')));
   const version = 1;
   const words = [version].concat(toWords(pubkeyHashArray));
   const bech32Address = bech32Encode(hrp, words, 'bech32m');
@@ -1994,13 +2015,13 @@ function base58ToSpk(address: string, network: string): string | null {
     const payloadHex = uint8ArrayToHexString(payload);
 
     // P2PKH
-    const p2pkhVersion = ['testnet', 'testnet4', 'signet'].includes(network) ? 0x6f : 0x00;
+    const p2pkhVersion = ['testnet', 'notarynet', 'testnet4', 'signet', 'regtest'].includes(network) ? 0x6f : (isBtgConfiguration() ? 0x26 : 0x00);
     if (version === p2pkhVersion) {
       return '76a914' + payloadHex + '88ac';
     }
 
     // P2SH
-    const p2shVersion = ['testnet', 'testnet4', 'signet'].includes(network) ? 0xc4 : 0x05;
+    const p2shVersion = ['testnet', 'notarynet', 'testnet4', 'signet', 'regtest'].includes(network) ? 0xc4 : (isBtgConfiguration() ? 0x17 : 0x05);
     if (version === p2shVersion) {
       return 'a914' + payloadHex + '87';
     }
@@ -2052,7 +2073,7 @@ function bech32Decode(address: string): { prefix: string, words: number[], encod
 }
 
 function bech32ToSpk(address: string, network: string): string | null {
-  const expectedHrp = ['testnet', 'testnet4', 'signet'].includes(network) ? 'tb' : 'bc';
+  const expectedHrp = network === 'notarynet' ? 'tnbtg' : (['testnet', 'testnet4', 'signet'].includes(network) ? (isBtgConfiguration() ? 'tbtg' : 'tb') : (network === 'regtest' ? (isBtgConfiguration() ? 'btgrt' : 'bcrt') : (isBtgConfiguration() ? 'btg' : 'bc')));
   try {
     const decoded = bech32Decode(address);
     if (decoded.prefix !== expectedHrp) {

@@ -7,6 +7,7 @@ import mempool from '../mempool';
 import { TransactionExtended } from '../../mempool.interfaces';
 import transactionUtils from '../transaction-utils';
 import { Common } from '../common';
+import config from '../../config';
 
 class BitcoinApi implements AbstractBitcoinApi {
   private rawMempoolCache: IBitcoinApi.RawMempool | null = null;
@@ -17,13 +18,17 @@ class BitcoinApi implements AbstractBitcoinApi {
   }
 
   static convertBlock(block: IBitcoinApi.Block): IEsploraApi.Block {
+    const nonce = typeof block.nonce === 'number' ? block.nonce : block.nonceUint32;
+    if (nonce === undefined) {
+      throw new Error('Core block is missing its numeric nonce');
+    }
     return {
       id: block.hash,
       height: block.height,
       version: block.version,
       timestamp: block.time,
       bits: parseInt(block.bits, 16),
-      nonce: block.nonce,
+      nonce,
       difficulty: block.difficulty,
       merkle_root: block.merkleroot,
       tx_count: block.nTx,
@@ -33,6 +38,13 @@ class BitcoinApi implements AbstractBitcoinApi {
       mediantime: block.mediantime,
       stale: block.confirmations === -1,
     };
+  }
+
+  static getOutputAddress(script: IBitcoinApi.Vout['scriptPubKey']): string {
+    if (config.MEMPOOL.BTG && script.type === 'multisig') {
+      return '';
+    }
+    return script.address ?? script.addresses?.[0] ?? '';
   }
 
 
@@ -307,8 +319,7 @@ class BitcoinApi implements AbstractBitcoinApi {
       return {
         value: Math.round(vout.value * 100000000),
         scriptpubkey: vout.scriptPubKey.hex,
-        scriptpubkey_address: vout.scriptPubKey && vout.scriptPubKey.address ? vout.scriptPubKey.address
-          : vout.scriptPubKey.addresses ? vout.scriptPubKey.addresses[0] : '',
+        scriptpubkey_address: BitcoinApi.getOutputAddress(vout.scriptPubKey),
         scriptpubkey_asm: vout.scriptPubKey.asm ? transactionUtils.convertScriptSigAsm(vout.scriptPubKey.hex) : '',
         scriptpubkey_type: this.translateScriptPubKeyType(vout.scriptPubKey.type),
       };
@@ -329,10 +340,13 @@ class BitcoinApi implements AbstractBitcoinApi {
       };
     });
 
-    if (transaction.confirmations) {
+    const header = config.MEMPOOL.BTG && transaction.confirmations > 0
+      ? await this.bitcoindClient.getBlockHeader(transaction.blockhash, true)
+      : undefined;
+    if (transaction.confirmations > 0 && (!header || header.confirmations > 0)) {
       esploraTransaction.status = {
         confirmed: true,
-        block_height: blocks.getCurrentBlockHeight() - transaction.confirmations + 1,
+        block_height: header?.height ?? blocks.getCurrentBlockHeight() - transaction.confirmations + 1,
         block_hash: transaction.blockhash,
         block_time: transaction.blocktime,
       };
@@ -346,7 +360,7 @@ class BitcoinApi implements AbstractBitcoinApi {
           throw e;
         }
       }
-    } else if (!transaction.confirmations) {
+    } else if (!transaction.blockhash && !transaction.confirmations && !esploraTransaction.vin[0]?.is_coinbase) {
       esploraTransaction = await this.$appendMempoolFeeData(esploraTransaction);
     }
 
@@ -418,6 +432,7 @@ class BitcoinApi implements AbstractBitcoinApi {
         .then((block: IBitcoinApi.Block) => {
           return this.$convertTransaction(Object.assign(block.tx[0], {
             confirmations: blocks.getCurrentBlockHeight() + 1,
+              blockhash: hash,
             blocktime: block.time }), false);
         })
     );

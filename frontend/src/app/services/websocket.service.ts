@@ -28,6 +28,7 @@ export class WebsocketService {
   private lastWant: string | null = null;
   private isTrackingTx = false;
   private trackingTxId: string;
+  private pendingConfirmation?: { txid: string; blockId: string };
   private isTrackingMempoolBlock = false;
   private isTrackingRbf: 'all' | 'fullRbf' | false = false;
   private isTrackingRbfSummary = false;
@@ -65,7 +66,7 @@ export class WebsocketService {
 
       const { response: theInitData } = this.transferState.get<any>(initData, null) || {};
       if (theInitData) {
-        if (theInitData.body.blocks) {
+        if (theInitData.body.blocks && this.stateService.env.CURRENCY_CODE !== 'BTG') {
           theInitData.body.blocks = theInitData.body.blocks.reverse();
         }
         this.stateService.backend$.next(theInitData.backend);
@@ -85,6 +86,7 @@ export class WebsocketService {
         clearTimeout(this.onlineCheckTimeoutTwo);
 
         this.stateService.resetChainTip();
+        this.pendingConfirmation = undefined;
 
         this.reconnectWebsocket();
       });
@@ -179,6 +181,7 @@ export class WebsocketService {
   }
 
   stopTrackingTransaction() {
+    this.pendingConfirmation = undefined;
     if (!this.isTrackingTx) {
       return;
     }
@@ -354,11 +357,22 @@ export class WebsocketService {
       this.stateService.backend$.next(response.backend);
     }
 
-    if (response.blocks && response.blocks.length) {
+    const btg = this.stateService.env.CURRENCY_CODE === 'BTG';
+    if (response.blocks && (btg || response.blocks.length)) {
       const blocks = response.blocks;
       this.stateService.resetBlocks(blocks);
-      const maxHeight = blocks.reduce((max, block) => Math.max(max, block.height), this.stateService.latestBlockHeight);
-      this.stateService.updateChainTip(maxHeight);
+      if (!btg) {
+        const maxHeight = blocks.reduce((max, block) => Math.max(max, block.height), this.stateService.latestBlockHeight);
+        this.stateService.updateChainTip(maxHeight);
+      } else if (this.pendingConfirmation) {
+        const { txid, blockId } = this.pendingConfirmation;
+        this.pendingConfirmation = undefined;
+        const confirmed = blocks.find(b => b.id === blockId);
+        if (confirmed && this.isTrackingTx && this.trackingTxId === txid) {
+          this.isTrackingTx = false;
+          this.stateService.txConfirmed$.next([txid, confirmed]);
+        }
+      }
     }
 
     if (response.tx) {
@@ -370,15 +384,34 @@ export class WebsocketService {
     }
 
     if (response.block) {
-      if (response.block.height === this.stateService.latestBlockHeight + 1) {
+      const tip = btg && this.stateService.blocks[0];
+      const nextHeight = this.stateService.latestBlockHeight + 1;
+      if ((btg && !tip) || (response.block.height === nextHeight && (!tip || tip.id === response.block.previousblockhash))) {
         this.stateService.updateChainTip(response.block.height);
         this.stateService.addBlock(response.block);
+        if (btg && response.txConfirmed && response.txConfirmed === this.trackingTxId) {
+          this.isTrackingTx = false;
+          this.pendingConfirmation = undefined;
+        }
         this.stateService.txConfirmed$.next([response.txConfirmed, response.block]);
-      } else if (response.block.height > this.stateService.latestBlockHeight + 1) {
+      } else if (btg && this.stateService.blocks.some(block => block.id === response.block.id)) {
+        // A refresh can include the block before its tracked confirmation arrives.
+        if (this.isTrackingTx && response.txConfirmed && this.trackingTxId === response.txConfirmed) {
+          this.isTrackingTx = false;
+          this.pendingConfirmation = undefined;
+          this.stateService.txConfirmed$.next([response.txConfirmed, response.block]);
+        }
+      } else if (btg) {
+        // A gap or unexpected parent needs an authoritative list before confirming.
+        if (response.txConfirmed && response.txConfirmed === this.trackingTxId && this.isTrackingTx) {
+          this.pendingConfirmation = { txid: response.txConfirmed, blockId: response.block.id };
+        }
+        reinitBlocks = true;
+      } else if (response.block.height > nextHeight) {
         reinitBlocks = true;
       }
 
-      if (response.txConfirmed) {
+      if (!btg && response.txConfirmed) {
         this.isTrackingTx = false;
       }
     }

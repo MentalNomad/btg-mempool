@@ -8,9 +8,11 @@ import logger from '../../logger';
 import crypto from 'crypto-js';
 import loadingIndicators from '../loading-indicators';
 import memoryCache from '../memory-cache';
+import { setTimeout as delay } from 'node:timers/promises';
 
 class BitcoindElectrsApi extends BitcoinApi implements AbstractBitcoinApi {
   private electrumClient: any;
+  private tipCheck: Promise<string | undefined> | undefined;
 
   constructor(bitcoinClient: any) {
     super(bitcoinClient);
@@ -40,6 +42,52 @@ class BitcoindElectrsApi extends BitcoinApi implements AbstractBitcoinApi {
       });
   }
 
+  /** Share concurrent checks and compare raw headers so same-height forks are detected. */
+  async $getAlignedTip(fresh = false): Promise<string | undefined> {
+    if (fresh) {
+      return this.$checkTip();
+    }
+    if (!this.tipCheck) {
+      this.tipCheck = this.$checkTip().finally(() => { this.tipCheck = undefined; });
+    }
+    return this.tipCheck;
+  }
+
+  private async $checkTip(): Promise<string | undefined> {
+    try {
+      // The client helper sends a legacy boolean; protocol 1.4 takes no arguments.
+      const tip = await this.$request<{ height: number; hex: string }>('blockchain.headers.subscribe', []);
+      if (!tip || !Number.isInteger(tip.height) || typeof tip.hex !== 'string') {
+        return undefined;
+      }
+      const { bestblockhash, blocks } = await this.bitcoindClient.getBlockchainInfo();
+      const header = await this.$getBlockHeader(bestblockhash);
+      return tip.height === blocks && tip.hex.toLowerCase() === header.toLowerCase() ? bestblockhash : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async $request<T>(method: string, params: unknown[]): Promise<T> {
+    if (!config.MEMPOOL.BTG) {
+      return this.electrumClient.request(method, params);
+    }
+    const socket = this.electrumClient.conn;
+    const timeout = new AbortController();
+    try {
+      return await Promise.race([
+        this.electrumClient.request(method, params),
+        delay(5000, undefined, { signal: timeout.signal }).then(() => {
+          // Closing the socket clears pending requests and triggers the pinned client's reconnect.
+          socket.destroy();
+          throw new Error('BTG address index request timed out');
+        }),
+      ]);
+    } finally {
+      timeout.abort();
+    }
+  }
+
   /** @asyncUnsafe */
   async $getAddress(address: string): Promise<IEsploraApi.Address> {
     const addressInfo = await this.bitcoindClient.validateAddress(address);
@@ -51,7 +99,7 @@ class BitcoindElectrsApi extends BitcoinApi implements AbstractBitcoinApi {
       const balance = await this.$getScriptHashBalance(addressInfo.scriptPubKey);
       const history = await this.$getScriptHashHistory(addressInfo.scriptPubKey);
 
-      const unconfirmed = history.filter((h) => h.fee).length;
+      const unconfirmed = history.filter((h) => h.height <= 0).length;
 
       return {
         'address': addressInfo.address,
@@ -88,12 +136,12 @@ class BitcoindElectrsApi extends BitcoinApi implements AbstractBitcoinApi {
 
       const transactions: IEsploraApi.Transaction[] = [];
       const history = await this.$getScriptHashHistory(addressInfo.scriptPubKey);
-      history.sort((a, b) => (b.height || 9999999) - (a.height || 9999999));
+      history.sort((a, b) => this.historyOrder(b.height) - this.historyOrder(a.height));
 
       let startingIndex = 0;
       if (lastSeenTxId) {
         const pos = history.findIndex((historicalTx) => historicalTx.tx_hash === lastSeenTxId);
-        if (pos) {
+        if (pos >= 0) {
           startingIndex = pos + 1;
         }
       }
@@ -114,14 +162,10 @@ class BitcoindElectrsApi extends BitcoinApi implements AbstractBitcoinApi {
 
   async $getScriptHash(scripthash: string): Promise<IEsploraApi.ScriptHash> {
     try {
-      const balance = await this.electrumClient.blockchainScripthash_getBalance(scripthash);
-      let history = memoryCache.get<IElectrumApi.ScriptHashHistory[]>('Scripthash_getHistory', scripthash);
-      if (!history) {
-        history = await this.electrumClient.blockchainScripthash_getHistory(scripthash);
-        memoryCache.set('Scripthash_getHistory', scripthash, history, 2);
-      }
+      const balance = await this.$request<IElectrumApi.ScriptHashBalance>('blockchain.scripthash.get_balance', [scripthash]);
+      const history = await this.$getHistory(scripthash);
 
-      const unconfirmed = history ? history.filter((h) => h.fee).length : 0;
+      const unconfirmed = history?.filter((h) => h.height <= 0).length || 0;
 
       return {
         'scripthash': scripthash,
@@ -161,20 +205,16 @@ class BitcoindElectrsApi extends BitcoinApi implements AbstractBitcoinApi {
       loadingIndicators.setProgress('address-' + scripthash, 0);
 
       const transactions: IEsploraApi.Transaction[] = [];
-      let history = memoryCache.get<IElectrumApi.ScriptHashHistory[]>('Scripthash_getHistory', scripthash);
-      if (!history) {
-        history = await this.electrumClient.blockchainScripthash_getHistory(scripthash);
-        memoryCache.set('Scripthash_getHistory', scripthash, history, 2);
-      }
+      const history = await this.$getHistory(scripthash);
       if (!history) {
         throw new Error('failed to get scripthash history');
       }
-      history.sort((a, b) => (b.height || 9999999) - (a.height || 9999999));
+      history.sort((a, b) => this.historyOrder(b.height) - this.historyOrder(a.height));
 
       let startingIndex = 0;
       if (lastSeenTxId) {
         const pos = history.findIndex((historicalTx) => historicalTx.tx_hash === lastSeenTxId);
-        if (pos) {
+        if (pos >= 0) {
           startingIndex = pos + 1;
         }
       }
@@ -198,7 +238,7 @@ class BitcoindElectrsApi extends BitcoinApi implements AbstractBitcoinApi {
     const utxos = await this.$getScriptHashUnspent(scripthash);
     const result: IEsploraApi.UTXO[] = [];
     for(const utxo of utxos) {
-      if(utxo.height===0) {
+      if (utxo.height <= 0) {
         //Unconfirmed
         result.push({
           txid: utxo.tx_hash,
@@ -229,34 +269,43 @@ class BitcoindElectrsApi extends BitcoinApi implements AbstractBitcoinApi {
   }
 
   private $getScriptHashUnspent(scriptHash: string): Promise<IElectrumApi.ScriptHashUtxos[]> {
-    return this.electrumClient.blockchainScripthash_listunspent(scriptHash);
+    return this.$request('blockchain.scripthash.listunspent', [scriptHash]);
   }
 
   /** @asyncUnsafe */
   async $getTransactionMerkleProof(txId: string): Promise<IEsploraApi.MerkleProof> {
     const tx = await this.$getRawTransaction(txId);
-    return this.electrumClient.blockchainTransaction_getMerkle(txId, tx.status.block_height);
+    return this.$request('blockchain.transaction.get_merkle', [txId, tx.status.block_height]);
   }
 
   private $getScriptHashBalance(scriptHash: string): Promise<IElectrumApi.ScriptHashBalance> {
-    return this.electrumClient.blockchainScripthash_getBalance(this.encodeScriptHash(scriptHash));
+    return this.$request('blockchain.scripthash.get_balance', [this.encodeScriptHash(scriptHash)]);
   }
 
-  private $getScriptHashHistory(scriptHash: string): Promise<IElectrumApi.ScriptHashHistory[]> {
-    const fromCache = memoryCache.get<IElectrumApi.ScriptHashHistory[]>('Scripthash_getHistory', scriptHash);
-    if (fromCache) {
-      return Promise.resolve(fromCache);
+  private $getScriptHashHistory(scriptPubKey: string): Promise<IElectrumApi.ScriptHashHistory[]> {
+    return this.$getHistory(this.encodeScriptHash(scriptPubKey));
+  }
+
+  private async $getHistory(scripthash: string): Promise<IElectrumApi.ScriptHashHistory[]> {
+    if (config.MEMPOOL.BTG) {
+      return this.$request('blockchain.scripthash.get_history', [scripthash]);
     }
-    return this.electrumClient.blockchainScripthash_getHistory(this.encodeScriptHash(scriptHash))
-      .then((history) => {
-        memoryCache.set('Scripthash_getHistory', scriptHash, history, 2);
-        return history;
-      });
+    const cached = memoryCache.get<IElectrumApi.ScriptHashHistory[]>('Scripthash_getHistory', scripthash);
+    if (cached) {
+      return cached.slice();
+    }
+    const history = await this.$request<IElectrumApi.ScriptHashHistory[]>('blockchain.scripthash.get_history', [scripthash]);
+    memoryCache.set('Scripthash_getHistory', scripthash, history, 2);
+    return history.slice();
   }
 
   private encodeScriptHash(scriptPubKey: string): string {
     const addrScripthash = crypto.enc.Hex.stringify(crypto.SHA256(crypto.enc.Hex.parse(scriptPubKey)));
     return addrScripthash!.match(/.{2}/g)!.reverse().join('');
+  }
+
+  private historyOrder(height: number): number {
+    return height <= 0 ? Number.MAX_SAFE_INTEGER : height;
   }
 
 }

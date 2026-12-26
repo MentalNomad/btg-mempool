@@ -46,7 +46,8 @@ export namespace IBitcoinApi {
     tx: Transaction[];
     time: number;                    //  (numeric) The block time expressed in UNIX epoch time
     mediantime: number;              //  (numeric) The median block time expressed in UNIX epoch time
-    nonce: number;                   //  (numeric) The nonce
+    nonce: number | string;          // Numeric for Bitcoin, full-width hex for BTG
+    nonceUint32?: number;            // BTG legacy numeric projection
     bits: string;                    //  (string) The bits
     difficulty: number;              //  (numeric) The difficulty
     chainwork: string;               //  (string) Expected number of hashes required to produce the chain up to this block (in hex)

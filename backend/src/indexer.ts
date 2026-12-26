@@ -214,9 +214,11 @@ class Indexer {
 
       void this.runSingleTask('blocksPrices');
       await blocks.$indexCoinbaseAddresses();
-      await mining.$indexDifficultyAdjustments();
-      await mining.$generateNetworkHashrateHistory();
-      await mining.$generatePoolHashrateHistory();
+      if (!config.MEMPOOL.BTG) {
+        await mining.$indexDifficultyAdjustments();
+        await mining.$generateNetworkHashrateHistory();
+        await mining.$generatePoolHashrateHistory();
+      }
       await blocks.$generateBlocksSummariesDatabase();
       await blocks.$generateCPFPDatabase();
       await blocks.$generateAuditStats();

@@ -88,19 +88,19 @@ class WebsocketHandler {
 
   private updateSocketData(): void {
     const _blocks = blocks.getBlocks().slice(-config.MEMPOOL.INITIAL_BLOCKS_AMOUNT);
-    const da = difficultyAdjustment.getDifficultyAdjustment();
+    const da = config.MEMPOOL.BTG ? undefined : difficultyAdjustment.getDifficultyAdjustment();
     this.updateSocketDataFields({
       'backend': config.MEMPOOL.BACKEND,
       'mempoolInfo': memPool.getMempoolInfo(),
       'vBytesPerSecond': memPool.getVBytesPerSecond(),
       'blocks': _blocks,
-      'conversions': priceUpdater.getLatestPrices(),
-      'mempool-blocks': mempoolBlocks.getMempoolBlocks(),
+      'conversions': config.FIAT_PRICE.ENABLED ? priceUpdater.getLatestPrices() : undefined,
+      'mempool-blocks': config.MEMPOOL.BTG ? undefined : mempoolBlocks.getMempoolBlocks(),
       'transactions': memPool.getLatestTransactions(),
       'backendInfo': backendInfo.getBackendInfo(),
       'loadingIndicators': loadingIndicators.getLoadingIndicators(),
       'da': da?.previousTime ? da : undefined,
-      'fees': feeApi.getPreciseRecommendedFee(),
+      'fees': config.MEMPOOL.BTG ? undefined : feeApi.getPreciseRecommendedFee(),
     });
   }
 
@@ -326,7 +326,7 @@ class WebsocketHandler {
             }
           }
 
-          if (parsedMessage && parsedMessage['track-mempool-block'] !== undefined) {
+          if (!config.MEMPOOL.BTG && parsedMessage && parsedMessage['track-mempool-block'] !== undefined) {
             if (Number.isInteger(parsedMessage['track-mempool-block']) && parsedMessage['track-mempool-block'] >= 0) {
               const index = parsedMessage['track-mempool-block'];
               client['track-mempool-block'] = index;
@@ -341,7 +341,7 @@ class WebsocketHandler {
             }
           }
 
-          if (parsedMessage && parsedMessage['track-rbf'] !== undefined) {
+          if (!config.MEMPOOL.BTG && parsedMessage && parsedMessage['track-rbf'] !== undefined) {
             if (['all', 'fullRbf'].includes(parsedMessage['track-rbf'])) {
               client['track-rbf'] = parsedMessage['track-rbf'];
               response['rbfLatest'] = JSON.stringify(rbfCache.getRbfTrees(parsedMessage['track-rbf'] === 'fullRbf'));
@@ -350,7 +350,7 @@ class WebsocketHandler {
             }
           }
 
-          if (parsedMessage && parsedMessage['track-rbf-summary'] != null) {
+          if (!config.MEMPOOL.BTG && parsedMessage && parsedMessage['track-rbf-summary'] != null) {
             if (parsedMessage['track-rbf-summary']) {
               client['track-rbf-summary'] = true;
               if (this.socketData['rbfSummary'] != null) {
@@ -548,7 +548,7 @@ class WebsocketHandler {
       throw new Error('No WebSocket.Server have been set');
     }
 
-    const da = difficultyAdjustment.getDifficultyAdjustment();
+    const da = config.MEMPOOL.BTG ? undefined : difficultyAdjustment.getDifficultyAdjustment();
 
     // update init data
     this.updateSocketDataFields({
@@ -607,18 +607,20 @@ class WebsocketHandler {
       removed = candidates?.removed || [];
     }
 
-    if (config.MEMPOOL.RUST_GBT) {
-      await mempoolBlocks.$rustUpdateBlockTemplates(transactionIds, newMempool, added, removed, candidates, true);
-    } else {
-      await mempoolBlocks.$updateBlockTemplates(transactionIds, newMempool, added, removed, candidates, accelerationDelta, true, true);
+    if (!config.MEMPOOL.BTG) {
+      if (config.MEMPOOL.RUST_GBT) {
+        await mempoolBlocks.$rustUpdateBlockTemplates(transactionIds, newMempool, added, removed, candidates, true);
+      } else {
+        await mempoolBlocks.$updateBlockTemplates(transactionIds, newMempool, added, removed, candidates, accelerationDelta, true, true);
+      }
     }
 
-    const mBlocks = mempoolBlocks.getMempoolBlocks();
+    const mBlocks = config.MEMPOOL.BTG ? undefined : mempoolBlocks.getMempoolBlocks();
     const mBlockDeltas = mempoolBlocks.getMempoolBlockDeltas();
     const mempoolInfo = memPool.getMempoolInfo();
     const vBytesPerSecond = memPool.getVBytesPerSecond();
-    const rbfTransactions = Common.findRbfTransactions(newTransactions, recentlyDeletedTransactions.flat());
-    const da = difficultyAdjustment.getDifficultyAdjustment();
+    const rbfTransactions = config.MEMPOOL.BTG ? {} : Common.findRbfTransactions(newTransactions, recentlyDeletedTransactions.flat());
+    const da = config.MEMPOOL.BTG ? undefined : difficultyAdjustment.getDifficultyAdjustment();
     const accelerations = accelerationApi.getAccelerations();
     memPool.handleRbfTransactions(rbfTransactions);
     const rbfChanges = rbfCache.getRbfChanges();
@@ -637,7 +639,7 @@ class WebsocketHandler {
     }
     memPool.removeFromSpendMap(deletedTransactions);
     memPool.addToSpendMap(newTransactions);
-    const recommendedFees = feeApi.getPreciseRecommendedFee();
+    const recommendedFees = config.MEMPOOL.BTG ? undefined : feeApi.getPreciseRecommendedFee();
 
     const latestTransactions = memPool.getLatestTransactions();
 
@@ -678,7 +680,7 @@ class WebsocketHandler {
       'da': da?.previousTime ? da : undefined,
       'fees': recommendedFees,
     };
-    if (rbfSummary) {
+    if (!config.MEMPOOL.BTG && rbfSummary) {
       socketDataFields['rbfSummary'] = rbfSummary;
     }
     this.updateSocketDataFields(socketDataFields);
@@ -752,10 +754,12 @@ class WebsocketHandler {
         if (da?.previousTime) {
           response['da'] = getCachedResponse('da', da);
         }
-        response['fees'] = getCachedResponse('fees', recommendedFees);
+        if (recommendedFees) {
+          response['fees'] = getCachedResponse('fees', recommendedFees);
+        }
       }
 
-      if (client['want-mempool-blocks']) {
+      if (mBlocks && client['want-mempool-blocks']) {
         response['mempool-blocks'] = getCachedResponse('mempool-blocks', mBlocks);
       }
 
@@ -1024,7 +1028,7 @@ class WebsocketHandler {
       await accelerationRepository.$indexAccelerationsForBlock(block, accelerations, structuredClone(transactions));
     }
 
-    const rbfTransactions = Common.findMinedRbfTransactions(transactions, memPool.getSpendMap());
+    const rbfTransactions = config.MEMPOOL.BTG ? {} : Common.findMinedRbfTransactions(transactions, memPool.getSpendMap());
     memPool.handleRbfTransactions(rbfTransactions);
     memPool.removeFromSpendMap(transactions);
 
@@ -1115,18 +1119,20 @@ class WebsocketHandler {
     }
 
 
-    if (config.MEMPOOL.RUST_GBT) {
-      const added = memPool.limitGBT ? (candidates?.added || []) : [];
-      const removed = memPool.limitGBT ? (candidates?.removed || []) : transactions;
-      await mempoolBlocks.$rustUpdateBlockTemplates(transactionIds, _memPool, added, removed, candidates, true);
-    } else {
-      await mempoolBlocks.$makeBlockTemplates(transactionIds, _memPool, candidates, true, true);
+    if (!config.MEMPOOL.BTG) {
+      if (config.MEMPOOL.RUST_GBT) {
+        const added = memPool.limitGBT ? (candidates?.added || []) : [];
+        const removed = memPool.limitGBT ? (candidates?.removed || []) : transactions;
+        await mempoolBlocks.$rustUpdateBlockTemplates(transactionIds, _memPool, added, removed, candidates, true);
+      } else {
+        await mempoolBlocks.$makeBlockTemplates(transactionIds, _memPool, candidates, true, true);
+      }
     }
-    const mBlocks = mempoolBlocks.getMempoolBlocks();
+    const mBlocks = config.MEMPOOL.BTG ? undefined : mempoolBlocks.getMempoolBlocks();
     const mBlockDeltas = mempoolBlocks.getMempoolBlockDeltas();
 
-    const da = difficultyAdjustment.getDifficultyAdjustment();
-    const fees = feeApi.getPreciseRecommendedFee();
+    const da = config.MEMPOOL.BTG ? undefined : difficultyAdjustment.getDifficultyAdjustment();
+    const fees = config.MEMPOOL.BTG ? undefined : feeApi.getPreciseRecommendedFee();
     const mempoolInfo = memPool.getMempoolInfo();
 
     // pre-compute address transactions
@@ -1196,7 +1202,9 @@ class WebsocketHandler {
       if (client['want-stats']) {
         response['mempoolInfo'] = getCachedResponse('mempoolInfo', mempoolInfo);
         response['vBytesPerSecond'] = getCachedResponse('vBytesPerSecond', memPool.getVBytesPerSecond());
-        response['fees'] = getCachedResponse('fees', fees);
+        if (fees) {
+          response['fees'] = getCachedResponse('fees', fees);
+        }
 
         if (da?.previousTime) {
           response['da'] = getCachedResponse('da', da);

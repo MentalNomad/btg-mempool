@@ -62,6 +62,28 @@ try {
   }
 }
 
+// Give the Bitcoin Gold build its own browser identity while keeping the upstream
+// mempool metadata intact for the default Bitcoin build.
+if (configContent.CURRENCY_CODE === 'BTG') {
+  const btgTitle = customConfigContent?.branding?.title || 'Bitcoin Gold Explorer';
+  const btgDescription = 'Explore the Bitcoin Gold blockchain. View blocks, transactions, addresses, and the live mempool.';
+  let indexHtml = fs.readFileSync('src/index.html', 'utf-8');
+  indexHtml = indexHtml.replace(/<title>.*?<\/title>/s, `<title>${btgTitle}</title>`);
+  indexHtml = indexHtml.replace(/<meta name="description" content="[^"]*"\s*\/>/, `<meta name="description" content="${btgDescription}" />`);
+  indexHtml = indexHtml.replace(/<meta property="og:description" content="[^"]*"\s*\/>/, `<meta property="og:description" content="${btgDescription}" />`);
+  indexHtml = indexHtml.replace(/<meta name="twitter:description" content="[^"]*"\s*\/>/, `<meta name="twitter:description" content="${btgDescription}" />`);
+  indexHtml = indexHtml.replace(/<meta name="twitter:title" content="[^"]*"\s*\/>/, `<meta name="twitter:title" content="${btgTitle}" />`);
+  indexHtml = indexHtml.replace(/<meta name="twitter:domain" content="[^"]*"\s*\/>/, '');
+  indexHtml = indexHtml.replace(/<meta name="twitter:(?:site|creator)" content="[^"]*"\s*\/>/g, '');
+  indexHtml = indexHtml.replace(/<meta property="og:image" content="[^"]*"\s*\/>/, '<meta property="og:image" content="/resources/btg-logo.svg" />');
+  indexHtml = indexHtml.replace(/<meta name="twitter:image" content="[^"]*"\s*\/>/, '<meta name="twitter:image" content="/resources/btg-logo.svg" />');
+  indexHtml = indexHtml.replace(/<link id="canonical" rel="canonical" href="[^"]*">/, '<link id="canonical" rel="canonical" href="/">');
+  indexHtml = indexHtml.replace(/<link rel="(?:apple-touch-icon|icon|manifest|shortcut icon)"[^>]*>/g, '');
+  indexHtml = indexHtml.replace('<!-- END FAVICONS -->', '  <link rel="icon" type="image/svg+xml" href="/resources/btg-logo.svg">\n  <!-- END FAVICONS -->');
+  fs.writeFileSync('src/index.html', indexHtml, 'utf-8');
+  console.log('Applied Bitcoin Gold title, metadata, and favicon');
+}
+
 try {
   const packageJson = fs.readFileSync('package.json');
   packetJsonVersion = JSON.parse(packageJson).version;
@@ -98,17 +120,28 @@ if (process.env.DOCKER_COMMIT_HASH) {
 
 const newConfig = `(function (window) {
   window.__env = window.__env || {};${settings.reduce((str, obj) => `${str}
-    window.__env.${obj.key} = ${typeof obj.value === 'string' ? `'${obj.value}'` : obj.value};`, '')}
+    window.__env.${obj.key} = ${serializeValue(obj.value)};`, '')}
     window.__env.GIT_COMMIT_HASH = '${gitCommitHash}';
     window.__env.PACKAGE_JSON_VERSION = '${packetJsonVersion}';
   }((typeof global !== 'undefined') ? global : this));`;
 
 const newConfigTemplate = `(function (window) {
   window.__env = window.__env || {};${settings.reduce((str, obj) => `${str}
-    window.__env.${obj.key} = ${typeof obj.value === 'string' ? `'\${__${obj.key}__}'` : `\${__${obj.key}__}`};`, '')}
+    window.__env.${obj.key} = ${serializeTemplateValue(obj)};`, '')}
     window.__env.GIT_COMMIT_HASH = '${gitCommitHash}';
     window.__env.PACKAGE_JSON_VERSION = '${packetJsonVersion}';
   }(this));`;
+
+function serializeValue(value) {
+  return JSON.stringify(value);
+}
+
+function serializeTemplateValue(setting) {
+  if (typeof setting.value === 'string') {
+    return `'\${__${setting.key}__}'`;
+  }
+  return `\${__${setting.key}__}`;
+}
 
 function readConfig(path) {
   try {

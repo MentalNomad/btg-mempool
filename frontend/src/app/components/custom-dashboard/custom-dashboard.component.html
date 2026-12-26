@@ -4,7 +4,7 @@
     @for (widget of widgets; track widget.component) {
       @switch (widget.component) {
         @case ('fees') {
-          <div class="col card-wrapper" [style.order]="isMobile && widget.mobileOrder || 8">
+          <div class="col card-wrapper" *ngIf="stateService.env.FEE_RECOMMENDATIONS_ENABLED !== false" [style.order]="isMobile && widget.mobileOrder || 8">
             <div class="main-title" i18n="fees-box.transaction-fees">Transaction Fees</div>
             <div class="card">
               <div class="card-body less-padding">
@@ -14,9 +14,11 @@
           </div>
         }
         @case ('difficulty') {
+          @if (stateService.env.MINING_DASHBOARD) {
           <div class="col" [style.order]="isMobile && widget.mobileOrder || 8">
             <app-difficulty></app-difficulty>
           </div>
+          }
         }
         @case ('goggles') {
           <div class="col" [style.order]="isMobile && widget.mobileOrder || 8">
@@ -52,6 +54,7 @@
             <div class="card graph-card">
               <div class="card-body">
                 <ng-container *ngTemplateOutlet="mempoolTable; context: { $implicit: mempoolInfoData }"></ng-container>
+                @if (stateService.env.CURRENCY_CODE !== 'BTG') {
                   <h5 class="card-title mt-3" i18n="dashboard.incoming-transactions">Incoming Transactions</h5>
                   <div class="mempool-graph" *ngIf="(mempoolStats$ | async) as mempoolStats">
                     <app-incoming-transactions-graph
@@ -62,6 +65,7 @@
                       [windowPreferenceOverride]="'2h'"
                       ></app-incoming-transactions-graph>
                   </div>
+                }
               </div>
             </div>
           </div>
@@ -93,7 +97,7 @@
           </ng-template>
         }
         @case ('replacements') {
-          <div class="col" style="max-height: 410px" [style.order]="isMobile && widget.mobileOrder || 8">
+          <div class="col" *ngIf="stateService.env.RBF_ENABLED !== false" style="max-height: 410px" [style.order]="isMobile && widget.mobileOrder || 8">
             <div class="card">
               <div class="card-body">
                 <a class="title-link" href="" [routerLink]="['/rbf' | relativeUrl]">

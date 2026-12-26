@@ -1,0 +1,17 @@
+{
+  "theme": "softsimon",
+  "branding": {
+    "name": "Bitcoin Gold",
+    "title": "Bitcoin Gold Explorer",
+    "header_img": "/resources/btg-logo.svg",
+    "footer_img": "/resources/btg-logo.svg",
+    "rounded_corner": true
+  },
+  "dashboard": {
+    "widgets": [
+      { "component": "blocks", "mobileOrder": 1 },
+      { "component": "incoming", "mobileOrder": 2 },
+      { "component": "transactions", "mobileOrder": 3 }
+    ]
+  }
+}

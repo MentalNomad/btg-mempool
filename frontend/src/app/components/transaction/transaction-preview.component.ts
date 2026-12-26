@@ -170,8 +170,10 @@ export class TransactionPreviewComponent implements OnInit, OnDestroy {
             this.stateService.markBlock$.next({
               blockHeight: tx.status.block_height,
             });
-            this.openGraphService.waitFor('cpfp-data-' + this.txId);
-            this.fetchCpfp$.next(this.tx.txid);
+            if (this.stateService.env.CPFP_ENABLED !== false) {
+              this.openGraphService.waitFor('cpfp-data-' + this.txId);
+              this.fetchCpfp$.next(this.tx.txid);
+            }
           } else {
             if (tx.cpfpChecked) {
               this.stateService.markBlock$.next({
@@ -181,7 +183,7 @@ export class TransactionPreviewComponent implements OnInit, OnDestroy {
                 ancestors: tx.ancestors,
                 bestDescendant: tx.bestDescendant,
               };
-            } else {
+            } else if (this.stateService.env.CPFP_ENABLED !== false) {
               this.openGraphService.waitFor('cpfp-data-' + this.txId);
               this.fetchCpfp$.next(this.tx.txid);
             }

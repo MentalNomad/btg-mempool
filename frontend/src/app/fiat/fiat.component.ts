@@ -14,6 +14,7 @@ export class FiatComponent implements OnInit, OnDestroy {
   conversions$: Observable<any>;
   currencySubscription: Subscription;
   currency: string;
+  enabled = true;
 
   @Input() value: number;
   @Input() digitsInfo = '1.2-2';
@@ -31,6 +32,7 @@ export class FiatComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
+    this.enabled = this.stateService.env.FIAT_ENABLED !== false;
     this.conversions$ = this.stateService.conversions$.asObservable();
   }
 

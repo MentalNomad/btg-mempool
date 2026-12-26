@@ -73,6 +73,10 @@ export class ElectrsApiService {
     return this.httpClient.get<BlockExtended>(this.apiBaseUrl + this.apiBasePath + '/api/block/' + hash);
   }
 
+  getBlockHeader$(hash: string): Observable<string> {
+    return this.httpClient.get(this.apiBaseUrl + this.apiBasePath + '/api/block/' + hash + '/header', { responseType: 'text' });
+  }
+
   listBlocks$(height?: number): Observable<BlockExtended[]> {
     return this.httpClient.get<BlockExtended[]>(this.apiBaseUrl + this.apiBasePath + '/api/blocks/' + (height || ''));
   }

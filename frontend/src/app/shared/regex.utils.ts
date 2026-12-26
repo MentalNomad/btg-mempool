@@ -33,17 +33,17 @@ const ADDRESS_CHARS: {
   };
 } = {
   mainnet: {
-    base58: `[13]` // Starts with a single 1 or 3
+    base58: `[13GA]` // BTC (1/3) and BTG (G/A) legacy addresses
       + BASE58_CHARS
       + `{26,33}`, // Repeat the previous char 26-33 times.
       // Version byte 0x00 (P2PKH) can be as short as 27 characters, up to 34 length
       // P2SH must be 34 length
     bech32: `(?:`
-        + `bc1` // Starts with bc1
+        + `(?:bc1|btg1)` // Bitcoin or Bitcoin Gold HRP
         + BECH32_CHARS_LW
         + `{6,100}` // As per bech32, 6 char checksum is minimum
       + `|`
-        + `BC1` // All upper case version
+        + `(?:BC1|BTG1)` // All upper case version
         + BECH32_CHARS_UP
         + `{6,100}`
       + `)`,
@@ -53,14 +53,18 @@ const ADDRESS_CHARS: {
       + BASE58_CHARS
       + `{33,34}`, // m|n is 34 length, 2 is 35 length (We match the first letter separately)
     bech32: `(?:`
-        + `tb1` // Starts with tb1
+        + `(?:tb1|tbtg1)` // Bitcoin testnet or BTG test HRP
         + BECH32_CHARS_LW
         + `{6,100}` // As per bech32, 6 char checksum is minimum
       + `|`
-        + `TB1` // All upper case version
+        + `(?:TB1|TBTG1)` // All upper case version
         + BECH32_CHARS_UP
         + `{6,100}`
       + `)`,
+  },
+  notarynet: {
+    base58: `[mn2]` + BASE58_CHARS + `{33,34}`,
+    bech32: `(?:tnbtg1${BECH32_CHARS_LW}{6,100}|TNBTG1${BECH32_CHARS_UP}{6,100})`,
   },
   testnet4: {
     base58: `[mn2]` // Starts with a single m, n, or 2 (P2PKH is m or n, 2 is P2SH)
@@ -95,11 +99,11 @@ const ADDRESS_CHARS: {
       + BASE58_CHARS
       + `{33,34}`,
     bech32: `(?:`
-        + `bcrt1` // Starts with bcrt1
+        + `(?:bcrt1|btgrt1)` // Bitcoin or Bitcoin Gold regtest HRP
         + BECH32_CHARS_LW
         + `{6,100}`
       + `|`
-        + `BCRT1` // All upper case version
+        + `(?:BCRT1|BTGRT1)` // All upper case version
         + BECH32_CHARS_UP
         + `{6,100}`
       + `)`,
@@ -156,7 +160,7 @@ const ADDRESS_CHARS: {
 type RegexTypeNoAddrNoBlockHash = | `transaction` | `blockheight` | `date` | `timestamp`;
 export type RegexType = `address` | `blockhash` | RegexTypeNoAddrNoBlockHash;
 
-export const NETWORKS = [`mainnet`, `testnet4`, `testnet`, `signet`, `regtest`, `liquid`, `liquidtestnet`] as const;
+export const NETWORKS = [`mainnet`, `testnet4`, `testnet`, `notarynet`, `signet`, `regtest`, `liquid`, `liquidtestnet`] as const;
 export type Network = typeof NETWORKS[number]; // Turn const array into union type
 
 export const ADDRESS_REGEXES: [RegExp, Network][] = NETWORKS
@@ -171,7 +175,9 @@ export function findOtherNetworks(address: string, skipNetwork: Network, env: En
 function isNetworkAvailable(network: Network, env: Env): boolean {
   switch (network) {
     case 'testnet':
-      return env.TESTNET_ENABLED === true;
+      return env.TESTNET_ENABLED === true || !!env.NETWORK_LINKS?.testnet;
+    case 'notarynet':
+      return env.NOTARYNET_ENABLED === true || !!env.NETWORK_LINKS?.notarynet;
     case 'testnet4':
       return env.TESTNET4_ENABLED === true;
     case 'signet':
@@ -183,7 +189,7 @@ function isNetworkAvailable(network: Network, env: Env): boolean {
     case 'liquidtestnet':
       return env.LIQUID_TESTNET_ENABLED === true;
     case 'mainnet':
-      return true; // There is no "MAINNET_ENABLED" flag
+      return env.MAINNET_ENABLED === true || !!env.NETWORK_LINKS?.mainnet;
     default:
       return false;
   }
@@ -192,7 +198,7 @@ function isNetworkAvailable(network: Network, env: Env): boolean {
 export function needBaseModuleChange(fromBaseModule: 'mempool' | 'liquid', toNetwork: Network): boolean {
   if (!toNetwork) {return false;} // No target network means no change needed
   if (fromBaseModule === 'mempool') {
-    return toNetwork !== 'mainnet' && toNetwork !== 'testnet' && toNetwork !== 'testnet4' && toNetwork !== 'signet' && toNetwork !== 'regtest';
+    return toNetwork !== 'mainnet' && toNetwork !== 'testnet' && toNetwork !== 'notarynet' && toNetwork !== 'testnet4' && toNetwork !== 'signet' && toNetwork !== 'regtest';
   }
   if (fromBaseModule === 'liquid') {
     return toNetwork !== 'liquid' && toNetwork !== 'liquidtestnet';
@@ -200,6 +206,10 @@ export function needBaseModuleChange(fromBaseModule: 'mempool' | 'liquid', toNet
 }
 
 export function getTargetUrl(toNetwork: Network, address: string, env: Env): string {
+  const configuredNetworkUrl = env.NETWORK_LINKS?.[toNetwork];
+  if (configuredNetworkUrl) {
+    return `${configuredNetworkUrl.replace(/\/$/, '')}/address/${address}`;
+  }
   let targetUrl = '';
   if (toNetwork === 'liquid' || toNetwork === 'liquidtestnet') {
     targetUrl = env.LIQUID_WEBSITE_URL;
@@ -207,7 +217,7 @@ export function getTargetUrl(toNetwork: Network, address: string, env: Env): str
     targetUrl += '/address/';
     targetUrl += address;
   }
-  if (toNetwork === 'mainnet' || toNetwork === 'testnet' || toNetwork === 'testnet4' || toNetwork === 'signet' || toNetwork === 'regtest') {
+  if (toNetwork === 'mainnet' || toNetwork === 'testnet' || toNetwork === 'notarynet' || toNetwork === 'testnet4' || toNetwork === 'signet' || toNetwork === 'regtest') {
     targetUrl = env.MEMPOOL_WEBSITE_URL;
     targetUrl += (toNetwork === 'mainnet' ? '' : `/${toNetwork}`);
     targetUrl += '/address/';
@@ -240,6 +250,9 @@ export function getRegex(type: RegexType, network?: Network): RegExp {
           break;
         case `testnet`:
           leadingZeroes = 8; // Assumes at least 32 bits of difficulty
+          break;
+        case `notarynet`:
+          leadingZeroes = 1; // Local development chain uses low difficulty
           break;
         case `testnet4`:
           leadingZeroes = 8; // Assumes at least 32 bits of difficulty
@@ -294,6 +307,15 @@ export function getRegex(type: RegexType, network?: Network): RegExp {
           regex += ADDRESS_CHARS.testnet.base58;
           regex += `|`; // OR
           regex += ADDRESS_CHARS.testnet.bech32;
+          regex += `|`; // OR
+          regex += `04${HEX_CHARS}{128}`; // Uncompressed pubkey
+          regex += `|`; // OR
+          regex += `(?:02|03)${HEX_CHARS}{64}`; // Compressed pubkey
+          break;
+        case `notarynet`:
+          regex += ADDRESS_CHARS.notarynet.base58;
+          regex += `|`; // OR
+          regex += ADDRESS_CHARS.notarynet.bech32;
           regex += `|`; // OR
           regex += `04${HEX_CHARS}{128}`; // Uncompressed pubkey
           regex += `|`; // OR

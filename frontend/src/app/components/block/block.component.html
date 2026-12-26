@@ -46,7 +46,7 @@
             <ng-container *ngIf="block && !isLoadingBlock; else skeletonRows">
               <tr>
                 <td class="td-width" i18n="block.hash">Hash</td>
-                <td>&lrm;<a [routerLink]="['/block/' | relativeUrl, block.id]" title="{{ block.id }}">{{ block.id | shortenString : 13 }}</a> <app-clipboard [text]="block.id"></app-clipboard></td>
+                <td>&lrm;<app-truncate [text]="block.id" [lastChars]="13" [link]="['/block/' | relativeUrl, block.id]"><app-clipboard [text]="block.id"></app-clipboard></app-truncate></td>
               </tr>
               <tr>
                 <td i18n="block.timestamp">Timestamp</td>
@@ -350,12 +350,12 @@
                   <td>{{ block.difficulty }}</td>
                 </tr>
                 <tr>
-                  <td i18n="block.nonce">Nonce</td>
+                  <td>{{ stateService.env.CURRENCY_CODE === 'BTG' ? 'Nonce (low 32 bits)' : 'Nonce' }}</td>
                   <td>{{ block.nonce | decimal2hex }}</td>
                 </tr>
                 <tr>
                   <td i18n="block.header">Block Header Hex</td>
-                  <td><a target="_blank" href="{{ network === '' ? '' : '/' + network }}/api/block/{{block.id}}/header"><fa-icon [icon]="['fas', 'external-link-alt']" [fixedWidth]="true"></fa-icon></a></td>
+                  <td><a target="_blank" href="{{ network && network !== stateService.env.ROOT_NETWORK ? '/' + network : '' }}/api/block/{{block.id}}/header"><fa-icon [icon]="['fas', 'external-link-alt']" [fixedWidth]="true"></fa-icon></a></td>
                 </tr>
               </tbody>
             </table>

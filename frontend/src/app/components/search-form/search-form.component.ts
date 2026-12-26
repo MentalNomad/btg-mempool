@@ -1,9 +1,9 @@
-import { Component, OnInit, ChangeDetectionStrategy, EventEmitter, Output, ViewChild, HostListener, ElementRef, Input } from '@angular/core';
+import { Component, OnInit, OnDestroy, ChangeDetectionStrategy, ChangeDetectorRef, EventEmitter, Output, ViewChild, HostListener, ElementRef, Input } from '@angular/core';
 import { UntypedFormBuilder, UntypedFormGroup, Validators } from '@angular/forms';
 import { EventType, NavigationStart, Router } from '@angular/router';
 import { AssetsService } from '@app/services/assets.service';
 import { Env, StateService } from '@app/services/state.service';
-import { Observable, of, Subject, zip, BehaviorSubject, combineLatest } from 'rxjs';
+import { Observable, of, Subject, zip, BehaviorSubject, combineLatest, Subscription } from 'rxjs';
 import { debounceTime, distinctUntilChanged, switchMap, catchError, map, startWith,  tap } from 'rxjs/operators';
 import { ElectrsApiService } from '@app/services/electrs-api.service';
 import { RelativeUrlPipe } from '@app/shared/pipes/relative-url/relative-url.pipe';
@@ -18,13 +18,15 @@ import { Network, findOtherNetworks, getRegex, getTargetUrl, needBaseModuleChang
   standalone: false,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class SearchFormComponent implements OnInit {
+export class SearchFormComponent implements OnInit, OnDestroy {
   @Input() hamburgerOpen = false;
   env: Env;
   network = '';
   assets: object = {};
   pools: object[] = [];
   isSearching = false;
+  hashLookupFailed = false;
+  private hashLookup?: Subscription;
   isTypeaheading$ = new BehaviorSubject<boolean>(false);
   typeAhead$: Observable<any>;
   searchForm: UntypedFormGroup;
@@ -65,13 +67,15 @@ export class SearchFormComponent implements OnInit {
     private electrsApiService: ElectrsApiService,
     private apiService: ApiService,
     private relativeUrlPipe: RelativeUrlPipe,
-    private elementRef: ElementRef
+    private elementRef: ElementRef,
+    private cd: ChangeDetectorRef,
   ) {
   }
 
   ngOnInit(): void {
     this.env = this.stateService.env;
     this.stateService.networkChanged$.subscribe((network) => {
+      this.cancelHashLookup();
       this.network = network;
       // TODO: Eventually change network type here from string to enum of consts
       this.regexAddress = getRegex('address', network as any || 'mainnet');
@@ -80,6 +84,7 @@ export class SearchFormComponent implements OnInit {
 
     this.router.events.subscribe((e: NavigationStart) => { // Reset search focus when changing page
       if (this.searchInput && e.type === EventType.NavigationStart) {
+        this.cancelHashLookup();
         this.searchInput.nativeElement.blur();
       }
     });
@@ -109,6 +114,7 @@ export class SearchFormComponent implements OnInit {
         return text.trim();
       }),
       tap((text) => {
+        this.cancelHashLookup();
         this.stateService.searchText$.next(text);
       }),
       distinctUntilChanged(),
@@ -193,8 +199,9 @@ export class SearchFormComponent implements OnInit {
           const matchesBlockHeight = this.regexBlockheight.test(searchText) && parseInt(searchText) <= this.stateService.latestBlockHeight;
           const matchesDateTime = this.regexDate.test(searchText) && new Date(searchText).toString() !== 'Invalid Date' && new Date(searchText).getTime() <= Date.now() && isNetworkBitcoin;
           const matchesUnixTimestamp = this.regexUnixTimestamp.test(searchText) && parseInt(searchText) <= Math.floor(Date.now() / 1000) && isNetworkBitcoin;
-          const matchesTxId = this.regexTransaction.test(searchText) && !this.regexBlockhash.test(searchText);
-          const matchesBlockHash = this.regexBlockhash.test(searchText);
+          const ambiguousHash = this.isBtgHash(searchText);
+          const matchesTxId = !ambiguousHash && this.regexTransaction.test(searchText) && !this.regexBlockhash.test(searchText);
+          const matchesBlockHash = !ambiguousHash && this.regexBlockhash.test(searchText);
           const matchesAddress = !matchesTxId && this.regexAddress.test(searchText);
           const publicKey = matchesAddress && searchText.startsWith('0');
           const otherNetworks = findOtherNetworks(searchText, this.network as any || 'mainnet', this.env);
@@ -211,7 +218,8 @@ export class SearchFormComponent implements OnInit {
 
           return {
             searchText: searchText,
-            hashQuickMatch: +(matchesBlockHeight || matchesBlockHash || matchesTxId || matchesAddress || matchesUnixTimestamp || matchesDateTime),
+            hashQuickMatch: +(ambiguousHash || matchesBlockHeight || matchesBlockHash || matchesTxId || matchesAddress || matchesUnixTimestamp || matchesDateTime),
+            ambiguousHash,
             blockHeight: matchesBlockHeight,
             dateTime: matchesDateTime,
             unixTimestamp: matchesUnixTimestamp,
@@ -261,12 +269,43 @@ export class SearchFormComponent implements OnInit {
     }
   }
 
+  private isBtgHash(text: string): boolean {
+    // Both kinds of identifier are 32 bytes. BTG difficulty varies by network and height.
+    return this.env.CURRENCY_CODE === 'BTG' && /^[0-9a-f]{64}$/i.test(text);
+  }
+
+  private cancelHashLookup(): void {
+    this.hashLookup?.unsubscribe();
+    this.hashLookup = undefined;
+    this.hashLookupFailed = false;
+    this.isSearching = false;
+  }
+
+  ngOnDestroy(): void {
+    this.cancelHashLookup();
+  }
+
   search(result?: string): void {
+    this.cancelHashLookup();
     const searchText = result || this.searchForm.value.searchText.trim();
     if (searchText) {
       this.isSearching = true;
 
-      if (!this.regexTransaction.test(searchText) && this.regexAddress.test(searchText)) {
+      if (this.isBtgHash(searchText)) {
+        const hash = searchText.toLowerCase();
+        this.hashLookup = this.electrsApiService.getBlockHeader$(hash).subscribe({
+          next: () => this.navigate('/block/', hash),
+          error: err => {
+            if (err.status === 404) {
+              this.navigate('/tx/', hash);
+            } else {
+              this.hashLookupFailed = true;
+              this.isSearching = false;
+            }
+            this.cd.markForCheck();
+          },
+        });
+      } else if (!this.regexTransaction.test(searchText) && this.regexAddress.test(searchText)) {
         this.navigate('/address/', searchText);
       } else if (this.regexBlockhash.test(searchText)) {
         this.navigate('/block/', searchText);
@@ -311,7 +350,9 @@ export class SearchFormComponent implements OnInit {
 
 
   navigate(url: string, searchText: string, extras?: any, swapNetwork?: string) {
-    if (needBaseModuleChange(this.env.BASE_MODULE as 'liquid' | 'mempool', swapNetwork as Network)) {
+    this.cancelHashLookup();
+    if ((swapNetwork && this.env.NETWORK_LINKS?.[swapNetwork]) ||
+        needBaseModuleChange(this.env.BASE_MODULE as 'liquid' | 'mempool', swapNetwork as Network)) {
       window.location.href = getTargetUrl(swapNetwork as Network, searchText, this.env);
     } else {
       this.router.navigate([this.relativeUrlPipe.transform(url, swapNetwork), searchText], extras);

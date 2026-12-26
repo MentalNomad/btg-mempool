@@ -39,6 +39,7 @@
     "sync-assets-dev": "node sync-assets.js 'src/resources/'",
     "generate-config": "node generate-config.js",
     "test": "npm run ng -- test",
+    "test:btg": "esbuild test/btg-regressions.test.ts --bundle --platform=node --format=cjs --tsconfig=tsconfig.app.json --outfile=dist/btg-regressions.test.cjs && node --test dist/btg-regressions.test.cjs",
     "lint": "./node_modules/.bin/eslint . --ext .ts",
     "lint:fix": "./node_modules/.bin/eslint . --ext .ts --fix",
     "prettier": "prettier --write \"src/app/**/*.{js,json,css,scss,less,md,ts,html,component.html}\"",

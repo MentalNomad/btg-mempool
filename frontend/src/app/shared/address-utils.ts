@@ -24,38 +24,45 @@ export type AddressType = 'fee'
 const ADDRESS_PREFIXES = {
   mainnet: {
     base58: {
-      pubkey: ['1'],
-      script: ['3'],
+      pubkey: ['1', 'G'],
+      script: ['3', 'A'],
     },
-    bech32: 'bc1',
+    bech32: ['bc1', 'btg1'],
   },
   testnet: {
     base58: {
       pubkey: ['m', 'n'],
       script: '2',
     },
-    bech32: 'tb1',
+    bech32: ['tb1', 'tbtg1'],
+  },
+  notarynet: {
+    base58: {
+      pubkey: ['m', 'n'],
+      script: '2',
+    },
+    bech32: 'tnbtg1',
   },
   testnet4: {
     base58: {
       pubkey: ['m', 'n'],
       script: '2',
     },
-    bech32: 'tb1',
+    bech32: ['tb1', 'tbtg1'],
   },
   signet: {
     base58: {
       pubkey: ['m', 'n'],
       script: '2',
     },
-    bech32: 'tb1',
+    bech32: ['tb1', 'tbtg1'],
   },
   regtest: {
     base58: {
       pubkey: ['m', 'n'],
       script: '2',
     },
-    bech32: 'bcrt1',
+    bech32: ['bcrt1', 'btgrt1'],
   },
   liquid: {
     base58: {
@@ -93,14 +100,19 @@ export function detectAddressType(address: string, network: string): AddressType
     return 'p2pkh';
   } else if (ADDRESS_PREFIXES[network].base58.script.includes(firstChar) && base58Regex.test(address.slice(1))) {
     return 'p2sh';
-  } else if (address.startsWith(ADDRESS_PREFIXES[network].bech32)) {
-    const suffix = address.slice(ADDRESS_PREFIXES[network].bech32.length);
-    if (p2wpkhRegex.test(suffix)) {
-      return 'v0_p2wpkh';
-    } else if (p2wshRegex.test(suffix)) {
-      return 'v0_p2wsh';
-    } else if (p2trRegex.test(suffix)) {
-      return 'v1_p2tr';
+  } else {
+    const configuredPrefixes = ADDRESS_PREFIXES[network].bech32;
+    const bech32Prefixes = Array.isArray(configuredPrefixes) ? configuredPrefixes : [configuredPrefixes];
+    const bech32Prefix = bech32Prefixes.find(prefix => address.toLowerCase().startsWith(prefix));
+    if (bech32Prefix) {
+      const suffix = address.slice(bech32Prefix.length);
+      if (p2wpkhRegex.test(suffix)) {
+        return 'v0_p2wpkh';
+      } else if (p2wshRegex.test(suffix)) {
+        return 'v0_p2wsh';
+      } else if (p2trRegex.test(suffix)) {
+        return 'v1_p2tr';
+      }
     }
   }
 

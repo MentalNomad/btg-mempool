@@ -3,12 +3,17 @@ const configFromFile = require(
 );
 
 interface IConfig {
+  BTG_NOTARYNET: {
+    CHALLENGE: string;
+  };
   MEMPOOL: {
     ENABLED: boolean;
     OFFICIAL: boolean;
-    NETWORK: 'mainnet' | 'testnet' | 'testnet4' | 'signet' | 'liquid' | 'liquidtestnet' | 'regtest';
+    BTG?: boolean;
+    NETWORK: 'mainnet' | 'testnet' | 'testnet4' | 'signet' | 'liquid' | 'liquidtestnet' | 'regtest' | 'notarynet';
     BACKEND: 'esplora' | 'electrum' | 'none';
     HTTP_PORT: number;
+    HTTP_HOST?: string;
     UNIX_SOCKET_PATH: string;
     SPAWN_CLUSTER_PROCS: number;
     API_URL_PREFIX: string;
@@ -174,6 +179,7 @@ interface IConfig {
 }
 
 const defaults: IConfig = {
+  'BTG_NOTARYNET': { 'CHALLENGE': '51' },
   'MEMPOOL': {
     'ENABLED': true,
     'OFFICIAL': false,
@@ -345,6 +351,7 @@ const defaults: IConfig = {
 };
 
 class Config implements IConfig {
+  BTG_NOTARYNET: IConfig['BTG_NOTARYNET'];
   MEMPOOL: IConfig['MEMPOOL'];
   ESPLORA: IConfig['ESPLORA'];
   ELECTRUM: IConfig['ELECTRUM'];
@@ -369,6 +376,7 @@ class Config implements IConfig {
   constructor() {
     const configs = this.merge(configFromFile, defaults);
     this.MEMPOOL = configs.MEMPOOL;
+    this.BTG_NOTARYNET = configs.BTG_NOTARYNET;
     this.ESPLORA = configs.ESPLORA;
     this.ELECTRUM = configs.ELECTRUM;
     this.CORE_RPC = configs.CORE_RPC;

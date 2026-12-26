@@ -460,7 +460,11 @@ class BitcoinRoutes {
         cacheDuration = 600;
       }
 
-      res.setHeader('Expires', new Date(Date.now() + 1000 * cacheDuration).toUTCString());
+      if (config.MEMPOOL.BTG) {
+        res.setHeader('Cache-Control', 'no-store');
+      } else {
+        res.setHeader('Expires', new Date(Date.now() + 1000 * cacheDuration).toUTCString());
+      }
       res.json(block);
     } catch (e: any) {
       handleError(req, res, e?.response?.status === 404 ? 404 : 500, 'Failed to get block');
@@ -476,7 +480,13 @@ class BitcoinRoutes {
       const blockHeader = await bitcoinApi.$getBlockHeader(req.params.hash);
       res.setHeader('content-type', 'text/plain');
       res.send(blockHeader);
-    } catch (e) {
+    } catch (e: any) {
+      // Only Core's explicit unknown-block result rules out a block hash.
+      if (config.MEMPOOL.BTG && e?.code === -5) {
+        res.setHeader('Cache-Control', 'no-store');
+        handleError(req, res, 404, 'Block header not found');
+        return;
+      }
       handleError(req, res, 500, 'Failed to get block header');
     }
   }
@@ -527,7 +537,11 @@ class BitcoinRoutes {
     try {
       if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest', 'notarynet'].includes(config.MEMPOOL.NETWORK)) { // Bitcoin
         const height = req.params.height === undefined ? undefined : parseInt(req.params.height, 10);
-        res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
+        if (config.MEMPOOL.BTG) {
+          res.setHeader('Cache-Control', 'no-store');
+        } else {
+          res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
+        }
         res.json(await blocks.$getBlocks(height, 15));
       } else { // Liquid
         return await this.getLegacyBlocks(req, res);
@@ -686,6 +700,9 @@ class BitcoinRoutes {
   private async getBlockHeight(req: Request, res: Response) {
     try {
       const blockHash = await bitcoinApi.$getBlockHash(parseInt(req.params.height, 10));
+      if (config.MEMPOOL.BTG) {
+        res.setHeader('Cache-Control', 'no-store');
+      }
       res.send(blockHash);
     } catch (e) {
       handleError(req, res, 500, 'Failed to get block at height');

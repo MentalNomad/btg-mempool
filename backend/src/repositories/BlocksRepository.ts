@@ -197,9 +197,21 @@ class BlocksRepository {
         block.extras.firstSeen === null ? 1 : block.extras.firstSeen // Sentinel value 1 indicates that we could not find first seen time
       ];
 
+      if (config.MEMPOOL.BTG && !block.stale) {
+        // The primary key is the hash. A new sibling does not cause a duplicate
+        // key error. Retire the old winner and insert or reconnect in one commit.
+        if (await bitcoinApi.$getBlockHash(block.height) !== block.id) {
+          throw new Error(`BTG chain changed while indexing height ${block.height}`);
+        }
+        await DB.$atomicQuery([
+          { query: 'UPDATE blocks SET stale = 1 WHERE height = ? AND hash <> ? AND stale = 0', params: [block.height, block.id] },
+          { query: query + ' ON DUPLICATE KEY UPDATE stale = 0', params },
+        ]);
+        return;
+      }
       await DB.query(query, params);
     } catch (e: any) {
-      if (e.errno === 1062) { // ER_DUP_ENTRY - This scenario is possible upon node backend restart or if a stale block is reconnected
+      if (e.errno === 1062 && (!config.MEMPOOL.BTG || block.stale)) { // Duplicate on restart or reconnection
         if (!block.stale) {
           logger.debug(`$saveBlockInDatabase() - Block ${block.height} has already been indexed, setting as canonical`, logger.tags.mining);
           try {
@@ -281,7 +293,7 @@ class BlocksRepository {
     const minHeight = Math.min(startHeight, endHeight);
     const maxHeight = Math.max(startHeight, endHeight);
 
-    if (minHeight === maxHeight) {
+    if (minHeight === maxHeight && !config.MEMPOOL.BTG) {
       return [];
     }
 
@@ -703,19 +715,42 @@ class BlocksRepository {
       // ensure that indexed blocks are correctly classified as stale or canonical
       // iterate back to genesis, resetting canonical status where necessary
       let hash = tip;
-      const tipHeight = blocksByHash[hash].height || (await bitcoinApi.$getBlock(hash))?.height;
+      const tipHeight = blocksByHash[hash]?.height ?? (await bitcoinApi.$getBlock(hash)).height;
+      const btg = config.MEMPOOL.BTG;
+      if (btg && blocks.some(block => block.height > tipHeight && !block.stale)) {
+        if (await bitcoinApi.$getBlockHashTip() !== tip) {
+          return false;
+        }
+        await this.$markStaleAboveHeight(tipHeight);
+        firstBadBlockHeight = tipHeight + 1;
+      }
 
       // stop at the last canonical block we're supposed to have indexed already
-      let lastIndexedBlockHeight = minHeight;
+      let lastIndexedBlockHeight = btg ? 0 : minHeight;
       const indexedBlockAmount = Math.min(config.MEMPOOL.INDEXING_BLOCKS_AMOUNT, tipHeight);
       if (indexedBlockAmount > 0) {
         lastIndexedBlockHeight = Math.max(0, tipHeight - indexedBlockAmount + 1);
       }
 
-
-      for (let height = tipHeight; height > lastIndexedBlockHeight; height--) {
+      const lowestHeight = btg ? lastIndexedBlockHeight : lastIndexedBlockHeight + 1;
+      for (let height = tipHeight; height >= lowestHeight; height--) {
         const block = blocksByHash[hash];
-        if (!block) {
+        if (btg) {
+          if (block && block.height !== height) {
+            return false;
+          }
+          const conflicting = blocksByHeight[height]?.some(row => !row.stale && row.hash !== hash);
+          if (!block || block.stale || conflicting) {
+            if (await bitcoinApi.$getBlockHashTip() !== tip) {
+              return false;
+            }
+            if (conflicting || block?.stale) {
+              await this.$setCanonicalBlockAtHeight(block ? hash : null, height);
+            }
+            // Signal a retry even if the active sibling was already present.
+            firstBadBlockHeight = height;
+          }
+        } else if (!block) {
           // block hasn't been indexed
           // mark any other blocks at this height as stale
           if (blocksByHeight[height]?.length > 1) {
@@ -725,6 +760,9 @@ class BlocksRepository {
           // block is marked stale, but shouldn't be
           await this.$setCanonicalBlockAtHeight(block.hash, height);
           firstBadBlockHeight = height;
+        }
+        if (height === lowestHeight) {
+          break;
         }
         hash = block?.previous_block_hash;
         if (!hash) {
@@ -741,16 +779,22 @@ class BlocksRepository {
 
       if (firstBadBlockHeight != null) {
         logger.warn(`Chain divergence detected at block ${firstBadBlockHeight}`);
-        await HashratesRepository.$deleteHashratesFromTimestamp(blocksByHash[firstBadBlockHeight].timestamp - 604800);
+        if (btg) {
+          return false;
+        }
+        await HashratesRepository.$deleteHashratesFromTimestamp(blocksByHeight[firstBadBlockHeight][0].timestamp - 604800);
         await DifficultyAdjustmentsRepository.$deleteAdjustementsFromHeight(firstBadBlockHeight);
         return false;
       }
 
+      if (btg && await bitcoinApi.$getBlockHashTip() !== tip) {
+        return false;
+      }
       logger.debug(`validated best chain of ${tipHeight} blocks in ${new Date().getTime() - start} ms`);
       return true;
     } catch (e) {
       logger.err('Cannot validate chain of block hash. Reason: ' + (e instanceof Error ? e.message : e));
-      return true; // Don't do anything if there is a db error
+      return !config.MEMPOOL.BTG; // A failed BTG validation must schedule another pass.
     }
   }
 
@@ -1197,12 +1241,27 @@ class BlocksRepository {
    * @param hash
    * @param height
    */
+  /** Read every active hash at the highest indexed height at or below the bound. */
+  public async $getBtgActiveTip(maxHeight = 0xffffffff): Promise<{ height: number; hash: string }[]> {
+    const [rows] = await DB.query<RowDataPacket[]>(
+      `SELECT height, hash FROM blocks WHERE stale = 0 AND height = (
+        SELECT MAX(height) FROM blocks WHERE height <= ? AND stale = 0
+      )`,
+      [maxHeight]
+    );
+    return rows.map(row => ({ height: row.height, hash: row.hash }));
+  }
+
   public async $markStaleAboveHeight(height: number): Promise<void> {
     await DB.query('UPDATE blocks SET stale = 1 WHERE height > ? AND stale = 0', [height]);
   }
 
   public async $setCanonicalBlockAtHeight(hash: string | null, height: number): Promise<void> {
     try {
+      if (config.MEMPOOL.BTG) {
+        await DB.query('UPDATE blocks SET stale = CASE WHEN hash = ? THEN 0 ELSE 1 END WHERE height = ?', [hash, height]);
+        return;
+      }
       // do this first, so that we fail if the block hasn't actually been indexed yet
       if (hash) {
         await DB.query(`
@@ -1236,6 +1295,9 @@ class BlocksRepository {
 
     // IEsploraApi.Block
     blk.id = dbBlk.id;
+    if (config.MEMPOOL.BTG) {
+      blk.stale = Boolean(dbBlk.stale);
+    }
     blk.height = dbBlk.height;
     blk.version = dbBlk.version;
     blk.timestamp = dbBlk.timestamp;

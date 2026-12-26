@@ -529,16 +529,20 @@ export class StateService {
     this.chainTip$.next(-1);
   }
 
-  updateChainTip(height) {
-    if (height > this.latestBlockHeight) {
+  updateChainTip(height: number, replace = false) {
+    if (height > this.latestBlockHeight || (replace && height !== this.latestBlockHeight)) {
       this.latestBlockHeight = height;
       this.chainTip$.next(height);
     }
   }
 
   resetBlocks(blocks: BlockExtended[]): void {
-    this.blocks = blocks.reverse();
-    this.blocksSubject$.next(blocks);
+    this.blocks = this.env.CURRENCY_CODE === 'BTG' ? blocks.slice().reverse() : blocks.reverse();
+    // A BTG init or reorg snapshot replaces the chain, even after a retreat.
+    if (this.env.CURRENCY_CODE === 'BTG') {
+      this.updateChainTip(this.blocks[0]?.height ?? -1, true);
+    }
+    this.blocksSubject$.next(this.blocks);
   }
 
   addBlock(block: BlockExtended): void {

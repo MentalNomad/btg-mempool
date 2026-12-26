@@ -974,14 +974,24 @@ class Blocks {
 
     diskCache.lock();
 
+    try {
+      return await this.$updateBlocksLocked(timer);
+    } finally {
+      diskCache.unlock();
+      this.clearTimer(timer);
+    }
+  }
+
+  private async $updateBlocksLocked(timer: any): Promise<number> {
     let fastForwarded = false;
     let handledBlocks = 0;
     const lastBlockHeight = this.currentBlockHeight;
-    const blockHeightTip = await bitcoinCoreApi.$getBlockHeightTip();
+    const btgTip = config.MEMPOOL.BTG ? await bitcoinClient.getBlockchainInfo() : null;
+    const blockHeightTip = btgTip ? btgTip.blocks : await bitcoinCoreApi.$getBlockHeightTip();
     this.updateTimerProgress(timer, 'got block height tip');
 
-    if (config.MEMPOOL.BTG && this.blocks.length) {
-      await this.$reconcileBtgTip(blockHeightTip);
+    if (btgTip) {
+      await this.$reconcileBtgTip(blockHeightTip, btgTip.bestblockhash);
     }
 
     if (this.blocks.length === 0) {
@@ -992,6 +1002,12 @@ class Blocks {
 
     if (blockHeightTip - this.currentBlockHeight > config.MEMPOOL.INITIAL_BLOCKS_AMOUNT * 2) {
       logger.info(`${blockHeightTip - this.currentBlockHeight} blocks since tip. Fast forwarding to the ${config.MEMPOOL.INITIAL_BLOCKS_AMOUNT} recent blocks`);
+      if (config.MEMPOOL.BTG) {
+        // Do not join non-adjacent windows in memory or on the wire.
+        this.blocks = [];
+        this.blockSummaries = [];
+        websocketHandler.handleReorg();
+      }
       this.currentBlockHeight = blockHeightTip - config.MEMPOOL.INITIAL_BLOCKS_AMOUNT;
       fastForwarded = true;
       logger.info(`Re-indexing skipped blocks and corresponding hashrates data`);
@@ -1034,9 +1050,9 @@ class Blocks {
     }
 
     while (this.currentBlockHeight < blockHeightTip) {
-      if (this.currentBlockHeight === 0) {
+      if (!config.MEMPOOL.BTG && this.currentBlockHeight === 0) {
         this.currentBlockHeight = blockHeightTip;
-        if (!config.MEMPOOL.BTG) await this.updateQuarterEpochBlockTime();
+        await this.updateQuarterEpochBlockTime();
       } else {
         this.currentBlockHeight++;
         if (!config.MEMPOOL.BTG) await this.updateQuarterEpochBlockTime();
@@ -1047,6 +1063,11 @@ class Blocks {
       const blockHash = await bitcoinCoreApi.$getBlockHash(this.currentBlockHeight);
       const verboseBlock = await bitcoinClient.getBlock(blockHash, 2);
       const block = BitcoinApi.convertBlock(verboseBlock);
+      const parent = this.blocks[this.blocks.length - 1];
+      if (config.MEMPOOL.BTG && (block.stale || block.id !== blockHash || block.height !== this.currentBlockHeight ||
+          (parent && parent.id !== block.previousblockhash))) {
+        throw new Error('BTG chain changed during block update');
+      }
       const txIds: string[] = verboseBlock.tx.map(tx => tx.txid);
       const transactions = config.MEMPOOL.BTG
         ? (await bitcoinCoreApi.$getTxsForBlock(blockHash)).map(tx => transactionUtils.extendMempoolTransaction(tx))
@@ -1070,7 +1091,7 @@ class Blocks {
       this.updateTimerProgress(timer, `got block data for ${this.currentBlockHeight}`);
 
       if (Common.indexingEnabled()) {
-        if (!fastForwarded) {
+        if (!fastForwarded && !config.MEMPOOL.BTG) {
           await this.$handleReorgs(blockExtended, timer);
         }
 
@@ -1184,32 +1205,69 @@ class Blocks {
       handledBlocks++;
     }
 
-    diskCache.unlock();
-
-    this.clearTimer(timer);
-
     return handledBlocks;
   }
 
   /** Detect equal-height replacements and tip retreats before extending the cached chain. */
-  private async $reconcileBtgTip(height: number): Promise<void> {
-    const cachedTip = this.blocks[this.blocks.length - 1];
-    let ancestorHeight = Math.min(height, cachedTip.height);
-    for (; ancestorHeight >= 0; ancestorHeight--) {
-      const indexed = this.blocks.find(block => block.height === ancestorHeight)
-        || (Common.indexingEnabled() ? await blocksRepository.$getBlockByHeight(ancestorHeight) : null);
-      if (!indexed || indexed.id === await bitcoinCoreApi.$getBlockHash(ancestorHeight)) {
-        break;
+  private async $reconcileBtgTip(height: number, tipHash: string): Promise<void> {
+    const hashes = new Map<number, string>([[height, tipHash]]);
+    const activeHash = async (h: number): Promise<string> => {
+      if (!hashes.has(h)) {
+        hashes.set(h, await bitcoinCoreApi.$getBlockHash(h));
+      }
+      return hashes.get(h)!;
+    };
+
+    // A restart can leave SQL ahead of the disk cache, even when the last
+    // cached hash still agrees with Core. Reconcile the two tips independently.
+    if (Common.indexingEnabled()) {
+      let rows = await blocksRepository.$getBtgActiveTip();
+      const storedHeight = rows[0]?.height;
+      let cutoff = height;
+      let duplicate: { height: number; hash: string } | undefined;
+      if (storedHeight > height) {
+        rows = await blocksRepository.$getBtgActiveTip(height);
+      }
+      while (rows.length) {
+        const h = rows[0].height;
+        const winner = await activeHash(h);
+        if (rows.some(row => row.hash === winner)) {
+          if (rows.length > 1) {
+            duplicate = { height: h, hash: winner };
+          }
+          break;
+        }
+        cutoff = h - 1;
+        rows = await blocksRepository.$getBtgActiveTip(cutoff);
+      }
+      if ((duplicate || storedHeight > cutoff) && await bitcoinCoreApi.$getBlockHashTip() !== tipHash) {
+        throw new Error('BTG tip moved during database reconciliation');
+      }
+      if (duplicate) {
+        await blocksRepository.$setCanonicalBlockAtHeight(duplicate.hash, duplicate.height);
+      }
+      if (storedHeight > cutoff) {
+        await blocksRepository.$markStaleAboveHeight(cutoff);
+        indexer.reindex();
       }
     }
-    if (ancestorHeight === cachedTip.height) {
+
+    let keep = this.blocks.length;
+    while (keep > 0) {
+      const block = this.blocks[keep - 1];
+      if (block.height <= height && block.id === await activeHash(block.height)) {
+        break;
+      }
+      keep--;
+    }
+    if (keep === this.blocks.length) {
       return;
     }
-    if (Common.indexingEnabled()) {
-      await blocksRepository.$markStaleAboveHeight(ancestorHeight);
-      indexer.reindex();
+    if (await bitcoinCoreApi.$getBlockHashTip() !== tipHash) {
+      throw new Error('BTG tip moved during cache reconciliation');
     }
-    this.blocks = this.blocks.filter(block => block.height <= ancestorHeight);
+    this.blocks = this.blocks.slice(0, keep);
+    const ancestorHeight = keep ? this.blocks[keep - 1].height : -1;
     const retained = new Set(this.blocks.map(block => block.id));
     this.blockSummaries = this.blockSummaries.filter(summary => retained.has(summary.id));
     chainTips.clearOrphanCacheAboveHeight(ancestorHeight);
@@ -1258,6 +1316,19 @@ class Blocks {
    * @asyncUnsafe
    */
   public async $indexBlockByHeight(height: number, skipDb = false): Promise<BlockExtended> {
+    if (config.MEMPOOL.BTG) {
+      // A cold read can precede the next reconciliation. Follow Core's choice
+      // even if the database still contains a non-stale sibling or an old fork.
+      const hash = await bitcoinCoreApi.$getBlockHash(height);
+      const block = await this.$indexBlock(hash, undefined, skipDb);
+      if (block.stale) {
+        if (hash !== await bitcoinCoreApi.$getBlockHash(height)) {
+          throw new Error('BTG chain changed during height lookup');
+        }
+        return { ...block, stale: false, canonical: undefined };
+      }
+      return block;
+    }
     if (Common.indexingEnabled() && !skipDb) {
       const dbBlock = await blocksRepository.$getBlockByHeight(height);
       if (dbBlock !== null) {
@@ -1359,7 +1430,7 @@ class Blocks {
 
     const transactions = await this.$getTransactionsExtended(hash, block.height, block.timestamp, !block.stale, null, false, false, block.stale);
     const blockExtended = await this.$getBlockExtended(block, transactions);
-    if (block.stale) {
+    if (block.stale && !config.MEMPOOL.BTG) {
       blockExtended.canonical = await bitcoinApi.$getBlockHash(block.height);
     }
 
@@ -1375,6 +1446,15 @@ class Blocks {
    * @asyncUnsafe
    */
   public async $getBlock(hash: string, skipMemoryCache: boolean = false): Promise<BlockExtended | IEsploraApi.Block> {
+    if (config.MEMPOOL.BTG) {
+      // Hash metadata is immutable, but membership can change before either
+      // cache has refreshed. Never mutate a cached object on a request.
+      const cached = !skipMemoryCache && this.blocks.find(block => block.id === hash);
+      const block = cached || await this.$indexBlock(hash);
+      const winner = block.height <= await bitcoinCoreApi.$getBlockHeightTip()
+        ? await bitcoinCoreApi.$getBlockHash(block.height) : undefined;
+      return { ...block, stale: block.id !== winner, canonical: block.id === winner ? undefined : winner };
+    }
     // Check the memory cache
     if (!skipMemoryCache) {
       const blockByHash = this.getBlocks().find((b) => b.id === hash);

@@ -108,7 +108,7 @@ export class NotarizationsComponent implements OnInit, OnDestroy {
   selectChain(hash: string): void {
     this.selectedChainHash = hash;
     this.selectionNotice = '';
-    this.data = { ...this.data!, selectedChain: this.data!.chains.find(c => c.tipHash === hash) || this.data!.selectedChain };
+    this.data = null;
     this.load();
   }
 
@@ -116,6 +116,7 @@ export class NotarizationsComponent implements OnInit, OnDestroy {
     this.selectedChainHash = '';
     this.chainOffset = 0;
     this.selectionNotice = '';
+    this.data = null;
     this.load();
   }
 

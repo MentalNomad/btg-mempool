@@ -10,6 +10,7 @@
       </button>
     </div>
   </div>
+  <div *ngIf="hashLookupFailed" role="alert" class="text-warning" i18n="search.btg-hash-error">Could not check the block header. Please try again.</div>
 </form>
 
 <ng-template #searchLoading>

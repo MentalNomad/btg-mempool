@@ -9,8 +9,23 @@ at `9b75f724f8002fdb78d6e6e5ba004cc75b06bf51`. Use the BTG profiles below.
 The original Mempool installation instructions follow for upstream reference.
 They describe Bitcoin services and do not configure a Bitcoin Gold node.
 
-**Review only.** Live updates and stored history can disagree after a reorg.
-Deployment remains blocked pending reconciliation fixes and full system checks.
+**Review only.** This draft adds reorg reconciliation, orphan status, BTG
+search and branch-switch fixes to the public comparison. Deployment still
+requires a full stack run with real nodes, index catch-up and browser checks.
+
+### Regression checks
+
+Use the [pinned dependencies](btg/SOURCES.md). In `frontend`, run
+`npm ci --ignore-scripts`, then `npm run test:btg`. These tests exercise the
+WebSocket receiver, Angular forms, network links, hash routing and delayed
+notarynet responses with controlled inputs.
+
+From a built `backend` with its native module and locked dependencies,
+run `npm test -- --runInBand --forceExit`. For the SQL checks, use an
+isolated checkout and a disposable test database with
+`npm run test:integration`. The integration suite clears test tables.
+The [BTG reorg cases](backend/src/__integration_tests__/btg-reorg.test.ts)
+use real SQL with simulated Core responses.
 
 | Local profile | Historical coverage |
 | --- | --- |

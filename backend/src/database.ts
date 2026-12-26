@@ -67,7 +67,8 @@ import { execSync } from 'child_process';
       });
     } else {
       try {
-        const pool = await this.getPool();
+        // Preserve the transaction connection even with query timeouts disabled.
+        const pool = connection ?? await this.getPool();
         return pool.query(query, params);
       } catch (e) {
         if (errorLogLevel !== 'silent') {
@@ -82,7 +83,6 @@ import { execSync } from 'child_process';
   private async $rollbackAtomic(connection: PoolConnection): Promise<void> {
     try {
       await connection.rollback();
-      await connection.release();
     } catch (e) {
       logger.warn('Failed to rollback incomplete db transaction: ' + (e instanceof Error ? e.message : e));
     }

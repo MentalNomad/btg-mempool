@@ -133,7 +133,7 @@ export class TransactionRawComponent implements OnInit, OnDestroy {
 
     if (!prevoutsToFetch.length || transaction.vin[0].is_coinbase || this.offlineMode) {
       this.hasPrevouts = !prevoutsToFetch.length || transaction.vin[0].is_coinbase;
-      this.fetchCpfp = this.hasPrevouts && !this.offlineMode;
+      this.fetchCpfp = this.stateService.env.CPFP_ENABLED !== false && this.hasPrevouts && !this.offlineMode;
     } else {
       try {
         this.missingPrevouts = [];
@@ -164,7 +164,7 @@ export class TransactionRawComponent implements OnInit, OnDestroy {
 
         this.hasPrevouts = true;
         this.isLoadingPrevouts = false;
-        this.fetchCpfp = prevouts.some(prevout => prevout?.unconfirmed);
+        this.fetchCpfp = this.stateService.env.CPFP_ENABLED !== false && prevouts.some(prevout => prevout?.unconfirmed);
       } catch (error) {
         console.log(error);
         this.errorPrevouts = error?.error?.error || error?.message;

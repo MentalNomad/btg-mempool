@@ -13,6 +13,9 @@ import { StateService } from '@app/services/state.service';
 export class AmountSelectorComponent implements OnInit {
   amountForm: UntypedFormGroup;
   modes = ['btc', 'sats', 'fiat'];
+  currencyCode = 'BTC';
+  smallestUnitName = 'sats';
+  fiatEnabled = true;
 
   constructor(
     private formBuilder: UntypedFormBuilder,
@@ -21,6 +24,9 @@ export class AmountSelectorComponent implements OnInit {
   ) { }
 
   ngOnInit() {
+    this.currencyCode = this.stateService.env.CURRENCY_CODE || 'BTC';
+    this.smallestUnitName = this.stateService.env.SMALLEST_UNIT_NAME || 'sats';
+    this.fiatEnabled = this.stateService.env.FIAT_ENABLED !== false;
     this.amountForm = this.formBuilder.group({
       mode: ['btc']
     });

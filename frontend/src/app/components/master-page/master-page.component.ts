@@ -69,7 +69,13 @@ export class MasterPageComponent implements OnInit, OnDestroy {
       }
     });
     this.enterpriseInfo$ = this.enterpriseService.info$.subscribe(info => {
-      this.enterpriseInfo = info;
+      const branding = this.stateService.env.customize?.branding;
+      this.enterpriseInfo = info || (branding ? {
+        ...branding,
+        logoUrl: branding.header_img || branding.img,
+        footer_img: branding.footer_img || branding.header_img || branding.img,
+        dualLogo: false,
+      } : null);
     });
 
     this.servicesEnabled = this.officialMempoolSpace && this.stateService.env.ACCELERATOR === true && this.stateService.network === '';
@@ -82,13 +88,14 @@ export class MasterPageComponent implements OnInit, OnDestroy {
 
   setDropdownVisibility(): void {
     const networks = [
-      this.env.TESTNET_ENABLED,
+      this.env.MAINNET_ENABLED || !!this.env.NETWORK_LINKS?.mainnet,
+      this.env.TESTNET_ENABLED || !!this.env.NETWORK_LINKS?.testnet,
+      this.env.NOTARYNET_ENABLED || !!this.env.NETWORK_LINKS?.notarynet,
       this.env.TESTNET4_ENABLED,
       this.env.SIGNET_ENABLED,
       this.env.REGTEST_ENABLED,
       this.env.LIQUID_ENABLED,
       this.env.LIQUID_TESTNET_ENABLED,
-      this.env.MAINNET_ENABLED,
     ];
     const enabledNetworksCount = networks.filter((networkEnabled) => networkEnabled).length;
     this.isDropdownVisible = enabledNetworksCount > 1;

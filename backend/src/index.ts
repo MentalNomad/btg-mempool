@@ -49,6 +49,8 @@ import aboutRoutes from './api/about.routes';
 import mempoolBlocks from './api/mempool-blocks';
 import walletApi from './api/services/wallets';
 import stratumApi from './api/services/stratum';
+import { verifyBtgCore } from './api/bitcoin/btg-core';
+import poolsParser from './api/pools-parser';
 
 class Server {
   private wss: WebSocket.Server | undefined;
@@ -121,6 +123,10 @@ class Server {
       bitcoinApi.startHealthChecks();
     }
 
+    if (config.MEMPOOL.BTG) {
+      await verifyBtgCore();
+    }
+
     if (config.DATABASE.ENABLED) {
       DB.getPidLock();
 
@@ -137,7 +143,9 @@ class Server {
 
     this.app
       .use((req: Request, res: Response, next: NextFunction) => {
-        res.setHeader('Access-Control-Allow-Origin', '*');
+        if (!config.MEMPOOL.BTG) {
+          res.setHeader('Access-Control-Allow-Origin', '*');
+        }
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
         res.setHeader('Access-Control-Allow-Headers', 'Accept,Authorization,Cache-Control,Content-Type,DNT,If-Modified-Since,Keep-Alive,Origin,User-Agent,X-Requested-With');
         res.setHeader('Access-Control-Expose-Headers', 'X-Total-Count,X-Mempool-Auth');
@@ -162,8 +170,14 @@ class Server {
 
     this.setUpWebsocketHandling();
 
-    await poolsUpdater.updatePoolsJson(); // Needs to be done before loading the disk cache because we sometimes wipe it
-    if (config.DATABASE.ENABLED === true && config.MEMPOOL.ENABLED && ['mainnet', 'testnet', 'signet', 'testnet4', 'regtest'].includes(config.MEMPOOL.NETWORK) && !poolsUpdater.currentSha) {
+    if (config.MEMPOOL.BTG) {
+      if (config.DATABASE.ENABLED) {
+        await poolsParser.$insertUnknownPool();
+      }
+    } else {
+      await poolsUpdater.updatePoolsJson();
+    }
+    if (!config.MEMPOOL.BTG && config.DATABASE.ENABLED === true && config.MEMPOOL.ENABLED && ['mainnet', 'testnet', 'signet', 'testnet4', 'regtest'].includes(config.MEMPOOL.NETWORK) && !poolsUpdater.currentSha) {
       logger.err(`Failed to retreive pools-v2.json sha, cannot run block indexing. Please make sure you've set valid urls in your mempool-config.json::MEMPOOL::POOLS_JSON_URL and mempool-config.json::MEMPOOL::POOLS_JSON_TREE_UR, aborting now`);
       return process.exit(1);
     }
@@ -217,7 +231,7 @@ class Server {
       void this.$runLightningBackend();
     }
 
-    this.server.listen(config.MEMPOOL.HTTP_PORT, () => {
+    this.server.listen(config.MEMPOOL.HTTP_PORT, config.MEMPOOL.HTTP_HOST, () => {
       if (worker) {
         logger.info(`Mempool Server worker #${process.pid} started`);
       } else {
@@ -235,7 +249,9 @@ class Server {
       });
     }
 
-    void poolsUpdater.$startService();
+    if (!config.MEMPOOL.BTG) {
+      void poolsUpdater.$startService();
+    }
   }
 
   /** @asyncSafe */
@@ -353,11 +369,13 @@ class Server {
     if (config.MEMPOOL.OFFICIAL) {
       bitcoinCoreRoutes.initRoutes(this.app);
     }
-    pricesRoutes.initRoutes(this.app);
+    if (!config.MEMPOOL.BTG || config.FIAT_PRICE.ENABLED) {
+      pricesRoutes.initRoutes(this.app);
+    }
     if (config.STATISTICS.ENABLED && config.DATABASE.ENABLED && config.MEMPOOL.ENABLED) {
       statisticsRoutes.initRoutes(this.app);
     }
-    if (Common.indexingEnabled() && config.MEMPOOL.ENABLED) {
+    if (!config.MEMPOOL.BTG && Common.indexingEnabled() && config.MEMPOOL.ENABLED) {
       miningRoutes.initRoutes(this.app);
     }
     if (Common.isLiquid()) {

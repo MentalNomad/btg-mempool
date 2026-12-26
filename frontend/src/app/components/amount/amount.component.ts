@@ -15,6 +15,9 @@ export class AmountComponent implements OnInit, OnDestroy {
   currency: string;
   viewAmountMode$: Observable<'btc' | 'sats' | 'fiat'>;
   network = '';
+  currencyCode = 'BTC';
+  smallestUnitName = 'sats';
+  fiatEnabled = true;
 
   stateSubscription: Subscription;
   currencySubscription: Subscription;
@@ -39,6 +42,9 @@ export class AmountComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit() {
+    this.currencyCode = this.stateService.env.CURRENCY_CODE || 'BTC';
+    this.smallestUnitName = this.stateService.env.SMALLEST_UNIT_NAME || 'sats';
+    this.fiatEnabled = this.stateService.env.FIAT_ENABLED !== false;
     this.viewAmountMode$ = this.stateService.viewAmountMode$.asObservable();
     this.conversions$ = this.stateService.conversions$.asObservable();
     this.stateSubscription = this.stateService.networkChanged$.subscribe((network) => this.network = network);

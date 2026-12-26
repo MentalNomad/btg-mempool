@@ -34,7 +34,7 @@ const routes: Routes = [
   {
     path: '',
     children: [
-      {
+      ...(browserWindowEnv.MINING_DASHBOARD ? [{
         path: 'mining/pool/:slug',
         data: { networks: ['bitcoin'] },
         component: PoolComponent,
@@ -49,8 +49,8 @@ const routes: Routes = [
             component: MiningDashboardComponent,
           },
         ]
-      },
-      {
+      }] : []),
+      ...(browserWindowEnv.ACCELERATOR ? [{
         path: 'acceleration',
         data: { networks: ['bitcoin'], networkSpecific: true, onlySubnet: [''] },
         component: StartComponent,
@@ -69,8 +69,8 @@ const routes: Routes = [
       {
         path: 'acceleration/list',
         redirectTo: 'acceleration/list/1',
-      },
-      {
+      }] : []),
+      ...(browserWindowEnv.PROJECTED_BLOCKS_ENABLED !== false ? [{
         path: 'mempool-block/:id',
         data: { networks: ['bitcoin', 'liquid'] },
         component: StartComponent,
@@ -80,7 +80,7 @@ const routes: Routes = [
             component: MempoolBlockComponent,
           },
         ]
-      },
+      }] : []),
       {
         path: 'address/:id',
         children: [],
@@ -109,65 +109,67 @@ const routes: Routes = [
             data: { networks: ['bitcoin', 'liquid'] },
             component: StatisticsComponent,
           },
-          {
-            path: 'mining/hashrate-difficulty',
-            data: { networks: ['bitcoin'] },
-            component: HashrateChartComponent,
-          },
-          {
-            path: 'mining/pools-dominance',
-            data: { networks: ['bitcoin'] },
-            component: HashrateChartPoolsComponent,
-          },
-          {
-            path: 'mining/pools',
-            data: { networks: ['bitcoin'] },
-            component: PoolRankingComponent,
-          },
-          {
-            path: 'mining/block-fees',
-            data: { networks: ['bitcoin'] },
-            component: BlockFeesGraphComponent,
-          },
-          {
-            path: 'mining/block-fees-subsidy',
-            data: { networks: ['bitcoin'] },
-            component: BlockFeesSubsidyGraphComponent,
-          },
-          {
-            path: 'mining/block-rewards',
-            data: { networks: ['bitcoin'] },
-            component: BlockRewardsGraphComponent,
-          },
-          {
-            path: 'mining/block-fee-rates',
-            data: { networks: ['bitcoin'] },
-            component: BlockFeeRatesGraphComponent,
-          },
-          {
-            path: 'mining/block-sizes-weights',
-            data: { networks: ['bitcoin'] },
-            component: BlockSizesWeightsGraphComponent,
-          },
-          {
+          ...(browserWindowEnv.MINING_DASHBOARD ? [
+            {
+              path: 'mining/hashrate-difficulty',
+              data: { networks: ['bitcoin'] },
+              component: HashrateChartComponent,
+            },
+            {
+              path: 'mining/pools-dominance',
+              data: { networks: ['bitcoin'] },
+              component: HashrateChartPoolsComponent,
+            },
+            {
+              path: 'mining/pools',
+              data: { networks: ['bitcoin'] },
+              component: PoolRankingComponent,
+            },
+            {
+              path: 'mining/block-fees',
+              data: { networks: ['bitcoin'] },
+              component: BlockFeesGraphComponent,
+            },
+            {
+              path: 'mining/block-fees-subsidy',
+              data: { networks: ['bitcoin'] },
+              component: BlockFeesSubsidyGraphComponent,
+            },
+            {
+              path: 'mining/block-rewards',
+              data: { networks: ['bitcoin'] },
+              component: BlockRewardsGraphComponent,
+            },
+            {
+              path: 'mining/block-fee-rates',
+              data: { networks: ['bitcoin'] },
+              component: BlockFeeRatesGraphComponent,
+            },
+            {
+              path: 'mining/block-sizes-weights',
+              data: { networks: ['bitcoin'] },
+              component: BlockSizesWeightsGraphComponent,
+            },
+            {
+              path: 'mining/block-health',
+              data: { networks: ['bitcoin'] },
+              component: BlockHealthGraphComponent,
+            },
+          ] : []),
+          ...(browserWindowEnv.ACCELERATOR ? [{
             path: 'acceleration/fees',
             data: { networks: ['bitcoin'], networkSpecific: true, onlySubnet: [''] },
             component: AccelerationFeesGraphComponent,
-          },
-          {
+          }] : []),
+          ...(browserWindowEnv.LIGHTNING ? [{
             path: 'lightning',
             data: { preload: true, networks: ['bitcoin'] },
             loadChildren: () => import ('@app/graphs/lightning-graphs.module').then(m => m.LightningGraphsModule),
-          },
+          }] : []),
           {
             path: '',
             pathMatch: 'full',
             redirectTo: 'mempool',
-          },
-          {
-            path: 'mining/block-health',
-            data: { networks: ['bitcoin'] },
-            component: BlockHealthGraphComponent,
           },
           {
             path: 'price',

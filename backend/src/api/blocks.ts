@@ -282,7 +282,7 @@ class Blocks {
         medianFee: stats.feerate_percentiles[2], // 50th percentiles
         feeRange: [stats.minfeerate, stats.feerate_percentiles, stats.maxfeerate].flat(),
       };
-      if (transactions?.length > 1) {
+      if (!config.MEMPOOL.BTG && transactions?.length > 1) {
         feeStats = Common.calcEffectiveFeeStatistics(transactions);
       }
       extras.medianFee = feeStats.medianFee;
@@ -333,7 +333,7 @@ class Blocks {
       extras.totalInputAmt = null;
     }
 
-    if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest'].includes(config.MEMPOOL.NETWORK)) {
+    if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest', 'notarynet'].includes(config.MEMPOOL.NETWORK)) {
       let pool: PoolTag;
       if (coinbaseTx !== undefined) {
         pool = await this.$findBlockMiner(coinbaseTx);
@@ -980,6 +980,10 @@ class Blocks {
     const blockHeightTip = await bitcoinCoreApi.$getBlockHeightTip();
     this.updateTimerProgress(timer, 'got block height tip');
 
+    if (config.MEMPOOL.BTG && this.blocks.length) {
+      await this.$reconcileBtgTip(blockHeightTip);
+    }
+
     if (this.blocks.length === 0) {
       this.currentBlockHeight = Math.max(blockHeightTip - config.MEMPOOL.INITIAL_BLOCKS_AMOUNT, -1);
     } else {
@@ -994,7 +998,7 @@ class Blocks {
       indexer.reindex(); // Make sure to index the skipped blocks #1619
     }
 
-    if (!this.lastDifficultyAdjustmentTime) {
+    if (!config.MEMPOOL.BTG && !this.lastDifficultyAdjustmentTime) {
       const blockchainInfo = await bitcoinClient.getBlockchainInfo();
       this.updateTimerProgress(timer, 'got blockchain info for initial difficulty adjustment');
       if (blockchainInfo.blocks === blockchainInfo.headers) {
@@ -1025,17 +1029,17 @@ class Blocks {
 
     const heightChanged = lastBlockHeight !== this.currentBlockHeight;
     // make sure to update the quarter epoch block time now if we won't do it inside the loop
-    if (this.currentBlockHeight >= blockHeightTip && (heightChanged || this.quarterEpochBlockTime == null)) {
+    if (!config.MEMPOOL.BTG && this.currentBlockHeight >= blockHeightTip && (heightChanged || this.quarterEpochBlockTime == null)) {
       await this.updateQuarterEpochBlockTime();
     }
 
     while (this.currentBlockHeight < blockHeightTip) {
       if (this.currentBlockHeight === 0) {
         this.currentBlockHeight = blockHeightTip;
-        await this.updateQuarterEpochBlockTime();
+        if (!config.MEMPOOL.BTG) await this.updateQuarterEpochBlockTime();
       } else {
         this.currentBlockHeight++;
-        await this.updateQuarterEpochBlockTime();
+        if (!config.MEMPOOL.BTG) await this.updateQuarterEpochBlockTime();
         logger.debug(`New block found (#${this.currentBlockHeight})!`);
       }
 
@@ -1044,7 +1048,9 @@ class Blocks {
       const verboseBlock = await bitcoinClient.getBlock(blockHash, 2);
       const block = BitcoinApi.convertBlock(verboseBlock);
       const txIds: string[] = verboseBlock.tx.map(tx => tx.txid);
-      const transactions = await this.$getTransactionsExtended(blockHash, block.height, block.timestamp, false, txIds, false, true) as MempoolTransactionExtended[];
+      const transactions = config.MEMPOOL.BTG
+        ? (await bitcoinCoreApi.$getTxsForBlock(blockHash)).map(tx => transactionUtils.extendMempoolTransaction(tx))
+        : await this.$getTransactionsExtended(blockHash, block.height, block.timestamp, false, txIds, false, true) as MempoolTransactionExtended[];
 
       // fill in missing transaction fee data from verboseBlock
       for (let i = 0; i < transactions.length; i++) {
@@ -1106,7 +1112,7 @@ class Blocks {
       this.updateTimerProgress(timer, `starting async callbacks for ${this.currentBlockHeight}`);
       const callbackPromises = this.newAsyncBlockCallbacks.map((cb) => cb(blockExtended, txIds, cpfpSummary.transactions));
 
-      if (block.height % 2016 === 0) {
+      if (!config.MEMPOOL.BTG && block.height % 2016 === 0) {
         if (Common.indexingEnabled()) {
           let adjustment;
           if (['liquid', 'liquidtestnet'].includes(config.MEMPOOL.NETWORK)) {
@@ -1183,6 +1189,32 @@ class Blocks {
     this.clearTimer(timer);
 
     return handledBlocks;
+  }
+
+  /** Detect equal-height replacements and tip retreats before extending the cached chain. */
+  private async $reconcileBtgTip(height: number): Promise<void> {
+    const cachedTip = this.blocks[this.blocks.length - 1];
+    let ancestorHeight = Math.min(height, cachedTip.height);
+    for (; ancestorHeight >= 0; ancestorHeight--) {
+      const indexed = this.blocks.find(block => block.height === ancestorHeight)
+        || (Common.indexingEnabled() ? await blocksRepository.$getBlockByHeight(ancestorHeight) : null);
+      if (!indexed || indexed.id === await bitcoinCoreApi.$getBlockHash(ancestorHeight)) {
+        break;
+      }
+    }
+    if (ancestorHeight === cachedTip.height) {
+      return;
+    }
+    if (Common.indexingEnabled()) {
+      await blocksRepository.$markStaleAboveHeight(ancestorHeight);
+      indexer.reindex();
+    }
+    this.blocks = this.blocks.filter(block => block.height <= ancestorHeight);
+    const retained = new Set(this.blocks.map(block => block.id));
+    this.blockSummaries = this.blockSummaries.filter(summary => retained.has(summary.id));
+    chainTips.clearOrphanCacheAboveHeight(ancestorHeight);
+    await chainTips.updateOrphanedBlocks();
+    websocketHandler.handleReorg();
   }
 
   private startTimer() {
@@ -1352,7 +1384,7 @@ class Blocks {
     }
 
     // Not Bitcoin network, return the block as it from the bitcoin backend
-    if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest'].includes(config.MEMPOOL.NETWORK) === false) {
+    if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest', 'notarynet'].includes(config.MEMPOOL.NETWORK) === false) {
       return await bitcoinCoreApi.$getBlock(hash);
     }
 
@@ -1599,7 +1631,7 @@ class Blocks {
   }
 
   public async $getBlockAuditSummary(hash: string): Promise<BlockAudit | null> {
-    if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest'].includes(config.MEMPOOL.NETWORK) && Common.auditIndexingEnabled()) {
+    if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest', 'notarynet'].includes(config.MEMPOOL.NETWORK) && Common.auditIndexingEnabled()) {
       return BlocksAuditsRepository.$getBlockAudit(hash);
     } else {
       return null;
@@ -1607,7 +1639,7 @@ class Blocks {
   }
 
   public async $getBlockTxAuditSummary(hash: string, txid: string): Promise<TransactionAudit | null> {
-    if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest'].includes(config.MEMPOOL.NETWORK) && Common.auditIndexingEnabled()) {
+    if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest', 'notarynet'].includes(config.MEMPOOL.NETWORK) && Common.auditIndexingEnabled()) {
       return BlocksAuditsRepository.$getBlockTxAudit(hash, txid);
     } else {
       return null;

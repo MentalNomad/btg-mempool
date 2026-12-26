@@ -11,7 +11,7 @@
         </div>
       </div>
       <div class="col">
-        <app-difficulty></app-difficulty>
+        <app-difficulty *ngIf="stateService.env.MINING_DASHBOARD"></app-difficulty>
       </div>
     </ng-container>
     <div class="col">
@@ -59,7 +59,7 @@
       </div>
     </div>
     <div class="col" style="max-height: 410px">
-      <div class="card" *ngIf="(network$ | async) !== 'liquidtestnet'; else latestBlocks">
+      <div class="card" *ngIf="stateService.env.RBF_ENABLED !== false && (network$ | async) !== 'liquidtestnet'; else latestBlocks">
         <div class="card-body">
           <a class="title-link" href="" [routerLink]="['/rbf' | relativeUrl]">
             <h5 class="card-title d-inline" i18n="dashboard.recent-rbf-replacements">Recent Replacements</h5>

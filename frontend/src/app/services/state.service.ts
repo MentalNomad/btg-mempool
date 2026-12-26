@@ -48,6 +48,8 @@ export type SignaturesMode = 'all' | 'interesting' | 'none' | null;
 export interface Env {
   MAINNET_ENABLED: boolean;
   TESTNET_ENABLED: boolean;
+  NOTARYNET_ENABLED?: boolean;
+  NETWORK_LINKS?: { [network: string]: string };
   TESTNET4_ENABLED: boolean;
   SIGNET_ENABLED: boolean;
   REGTEST_ENABLED: boolean;
@@ -57,6 +59,13 @@ export interface Env {
   KEEP_BLOCKS_AMOUNT: number;
   OFFICIAL_MEMPOOL_SPACE: boolean;
   BASE_MODULE: string;
+  CURRENCY_CODE?: string;
+  SMALLEST_UNIT_NAME?: string;
+  FIAT_ENABLED?: boolean;
+  RBF_ENABLED?: boolean;
+  CPFP_ENABLED?: boolean;
+  PROJECTED_BLOCKS_ENABLED?: boolean;
+  FEE_RECOMMENDATIONS_ENABLED?: boolean;
   ROOT_NETWORK: string;
   NGINX_PROTOCOL?: string;
   NGINX_HOSTNAME?: string;
@@ -96,12 +105,21 @@ export interface Env {
 const defaultEnv: Env = {
   'MAINNET_ENABLED': true,
   'TESTNET_ENABLED': false,
+  'NOTARYNET_ENABLED': false,
+  'NETWORK_LINKS': {},
   'TESTNET4_ENABLED': false,
   'SIGNET_ENABLED': false,
   'REGTEST_ENABLED': false,
   'LIQUID_ENABLED': false,
   'LIQUID_TESTNET_ENABLED': false,
   'BASE_MODULE': 'mempool',
+  'CURRENCY_CODE': 'BTC',
+  'SMALLEST_UNIT_NAME': 'sats',
+  'FIAT_ENABLED': true,
+  'RBF_ENABLED': true,
+  'CPFP_ENABLED': true,
+  'PROJECTED_BLOCKS_ENABLED': true,
+  'FEE_RECOMMENDATIONS_ENABLED': true,
   'ROOT_NETWORK': '',
   'ITEMS_PER_PAGE': 10,
   'KEEP_BLOCKS_AMOUNT': 8,
@@ -244,7 +262,7 @@ export class StateService {
       this.env.MINING_DASHBOARD = false;
     }
 
-    if (document.location.hostname.endsWith('.onion')) {
+    if (document.location.hostname.endsWith('.onion') && this.env.SERVICES_API) {
       this.env.SERVICES_API = 'http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/api/v1/services';
     }
 
@@ -405,7 +423,7 @@ export class StateService {
     // (?:preview\/)?                               optional "preview" prefix (non-capturing)
     // (testnet|signet)/                            network string (captured as networkMatches[1])
     // ($|\/)                                       network string must end or end with a slash
-    let networkMatches: object = url.match(/^\/(?:[a-z]{2}(?:-[A-Z]{2})?\/)?(?:preview\/)?(testnet4?|signet|regtest)($|\/)/);
+    let networkMatches: object = url.match(/^\/(?:[a-z]{2}(?:-[A-Z]{2})?\/)?(?:preview\/)?(testnet4?|notarynet|signet|regtest)($|\/)/);
 
     if (!networkMatches && this.env.ROOT_NETWORK) {
       networkMatches = { 1: this.env.ROOT_NETWORK };
@@ -427,6 +445,12 @@ export class StateService {
             this.network = 'testnet';
             this.networkChanged$.next('testnet');
           }
+        }
+        return;
+      case 'notarynet':
+        if (this.network !== 'notarynet') {
+          this.network = 'notarynet';
+          this.networkChanged$.next('notarynet');
         }
         return;
       case 'testnet4':
@@ -497,7 +521,7 @@ export class StateService {
   }
 
   isAnyTestnet(): boolean {
-    return ['testnet', 'testnet4', 'signet', 'regtest', 'liquidtestnet'].includes(this.network);
+    return ['testnet', 'notarynet', 'testnet4', 'signet', 'regtest', 'liquidtestnet'].includes(this.network);
   }
 
   resetChainTip() {

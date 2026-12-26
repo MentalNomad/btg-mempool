@@ -83,10 +83,18 @@ export class SeoService {
   }
 
   updateCanonical(path) {
+    if (this.stateService.env.CURRENCY_CODE === 'BTG') {
+      this.canonicalLink.setAttribute('href', document.location.origin + path);
+      return;
+    }
     this.canonicalLink.setAttribute('href', 'https://' + this.baseDomain + path);
   }
 
   getTitle(): string {
+    if (this.stateService.env.CURRENCY_CODE === 'BTG') {
+      const networkName = this.network ? this.ucfirst(this.network) : 'Mainnet';
+      return this.baseTitle + ' - ' + networkName + ' Explorer';
+    }
     if (this.network === 'testnet')
       {return this.baseTitle + ' - Bitcoin Testnet3';}
     if (this.network === 'testnet4')

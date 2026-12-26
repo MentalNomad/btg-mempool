@@ -1197,6 +1197,10 @@ class BlocksRepository {
    * @param hash
    * @param height
    */
+  public async $markStaleAboveHeight(height: number): Promise<void> {
+    await DB.query('UPDATE blocks SET stale = 1 WHERE height > ? AND stale = 0', [height]);
+  }
+
   public async $setCanonicalBlockAtHeight(hash: string | null, height: number): Promise<void> {
     try {
       // do this first, so that we fail if the block hasn't actually been indexed yet

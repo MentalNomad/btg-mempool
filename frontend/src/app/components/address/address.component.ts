@@ -2,13 +2,13 @@ import { Component, OnInit, OnDestroy, HostListener } from '@angular/core';
 import { UntypedFormBuilder, UntypedFormGroup } from '@angular/forms';
 import { ActivatedRoute, ParamMap } from '@angular/router';
 import { ElectrsApiService } from '@app/services/electrs-api.service';
-import { switchMap, filter, catchError, map, tap } from 'rxjs/operators';
+import { switchMap, filter, catchError, map, tap, retry } from 'rxjs/operators';
 import { Address, ChainStats, Transaction, Utxo, Vin } from '@interfaces/electrs.interface';
 import { WebsocketService } from '@app/services/websocket.service';
 import { StateService } from '@app/services/state.service';
 import { AudioService } from '@app/services/audio.service';
 import { ApiService } from '@app/services/api.service';
-import { of, merge, Subscription, Observable, forkJoin } from 'rxjs';
+import { of, merge, Subscription, Observable, forkJoin, timer, throwError, MonoTypeOperatorFunction } from 'rxjs';
 import { SeoService } from '@app/services/seo.service';
 import { seoDescriptionNetwork } from '@app/shared/common.utils';
 import { AddressInformation } from '@interfaces/node-api.interface';
@@ -112,6 +112,8 @@ export class AddressComponent implements OnInit, OnDestroy {
   isLoadingTransactions = true;
   retryLoadMore = false;
   error: any;
+  addressRetrying = false;
+  addressCatchupFailed = false;
   mainSubscription: Subscription;
   mempoolTxSubscription: Subscription;
   mempoolRemovedTxSubscription: Subscription;
@@ -153,6 +155,32 @@ export class AddressComponent implements OnInit, OnDestroy {
     private formBuilder: UntypedFormBuilder,
   ) { }
 
+  private retryBtgIndexCatchup<T>(): MonoTypeOperatorFunction<T> {
+    return source => source.pipe(
+      retry<T>({
+        count: this.stateService.env.CURRENCY_CODE === 'BTG' ? 4 : 0,
+        delay: (err, retryCount) => {
+          if (this.stateService.env.CURRENCY_CODE !== 'BTG' || err.status !== 503) {
+            return throwError(() => err);
+          }
+          this.addressRetrying = true;
+          return timer(Math.min(1000 + retryCount * 2000, 6000));
+        },
+      }),
+      tap(() => this.addressRetrying = false),
+    );
+  }
+
+  private setAddressLoadError(error: any): void {
+    this.addressRetrying = false;
+    if (this.stateService.env.CURRENCY_CODE === 'BTG' && error?.status === 503) {
+      this.addressCatchupFailed = true;
+      this.seoService.clearSoft404();
+      return;
+    }
+    this.seoService.logSoft404();
+  }
+
   ngOnInit(): void {
     this.network = this.stateService.network;
     this.networkChangeSubscription = this.stateService.networkChanged$.subscribe((network) => {
@@ -184,6 +212,8 @@ export class AddressComponent implements OnInit, OnDestroy {
       .pipe(
         switchMap((params: ParamMap) => {
           this.error = undefined;
+          this.addressRetrying = false;
+          this.addressCatchupFailed = false;
           this.isLoadingAddress = true;
           this.fullyLoaded = false;
           this.address = null;
@@ -202,7 +232,10 @@ export class AddressComponent implements OnInit, OnDestroy {
             this.addressString = this.addressString.toLowerCase();
           }
           this.seoService.setTitle($localize`:@@address.component.browser-title:Address: ${this.addressString}:INTERPOLATION:`);
-          this.seoService.setDescription($localize`:@@meta.description.bitcoin.address:See mempool transactions, confirmed transactions, balance, and more for ${this.stateService.network==='liquid'||this.stateService.network==='liquidtestnet'?'Liquid':'Bitcoin'}${seoDescriptionNetwork(this.stateService.network)} address ${this.addressString}:INTERPOLATION:.`);
+          const currencyName = this.stateService.network === 'liquid' || this.stateService.network === 'liquidtestnet'
+            ? 'Liquid'
+            : (this.stateService.env.CURRENCY_CODE === 'BTG' ? 'Bitcoin Gold' : 'Bitcoin');
+          this.seoService.setDescription($localize`:@@meta.description.bitcoin.address:See mempool transactions, confirmed transactions, balance, and more for ${currencyName}${seoDescriptionNetwork(this.stateService.network)} address ${this.addressString}:INTERPOLATION:.`);
 
           this.addressTypeInfo = new AddressTypeInfo(this.stateService.network || 'mainnet', this.addressString);
 
@@ -217,10 +250,12 @@ export class AddressComponent implements OnInit, OnDestroy {
               ? this.electrsApiService.getPubKeyAddress$(this.addressString)
               : this.electrsApiService.getAddress$(this.addressString)
             ).pipe(
+              this.retryBtgIndexCatchup(),
                 catchError((err) => {
                   this.isLoadingAddress = false;
+                  this.addressRetrying = false;
                   this.error = err;
-                  this.seoService.logSoft404();
+                  this.setAddressLoadError(err);
                   console.log(err);
                   return of(null);
                 })
@@ -249,9 +284,9 @@ export class AddressComponent implements OnInit, OnDestroy {
           this.isLoadingTransactions = true;
           const utxoCount = this.chainStats.utxos + this.mempoolStats.utxos;
           return forkJoin([
-            address.is_pubkey
+            (address.is_pubkey
               ? this.electrsApiService.getScriptHashTransactions$((address.address.length === 66 ? '21' : '41') + address.address + 'ac')
-              : this.electrsApiService.getAddressTransactions$(address.address),
+              : this.electrsApiService.getAddressTransactions$(address.address)).pipe(this.retryBtgIndexCatchup()),
             (utxoCount > 2 && utxoCount <= 500 ? (address.is_pubkey
               ? this.electrsApiService.getScriptHashUtxos$((address.address.length === 66 ? '21' : '41') + address.address + 'ac')
               : this.electrsApiService.getAddressUtxos$(address.address)) : of(null)).pipe(
@@ -281,11 +316,12 @@ export class AddressComponent implements OnInit, OnDestroy {
             return of([]);
           }
           return this.apiService.getTransactionTimes$(fetchTxs).pipe(
+            this.retryBtgIndexCatchup(),
             catchError((err) => {
               this.isLoadingAddress = false;
               this.isLoadingTransactions = false;
               this.error = err;
-              this.seoService.logSoft404();
+              this.setAddressLoadError(err);
               console.log(err);
               return of([]);
             })
@@ -341,7 +377,7 @@ export class AddressComponent implements OnInit, OnDestroy {
       (error) => {
         console.log(error);
         this.error = error;
-        this.seoService.logSoft404();
+        this.setAddressLoadError(error);
         this.isLoadingAddress = false;
       });
 

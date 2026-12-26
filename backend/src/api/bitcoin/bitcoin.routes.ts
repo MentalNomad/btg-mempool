@@ -23,28 +23,59 @@ import { calculateMempoolTxCpfp } from '../cpfp';
 import { handleError } from '../../utils/api';
 import poolsUpdater from '../../tasks/pools-updater';
 import chainTips from '../chain-tips';
+import ElectrumApi from './electrum-api';
+import BitcoinApi from './bitcoin-api';
+import { getBtgNotarizations } from './btg-notarizations';
 
 const TXID_REGEX = /^[a-f0-9]{64}$/i;
 const BLOCK_HASH_REGEX = /^[a-f0-9]{64}$/i;
 const ADDRESS_REGEX = /^[a-z0-9]{2,120}$/i;
 const SCRIPT_HASH_REGEX = /^([a-f0-9]{2})+$/i;
 
+function indexUnavailable(req: Request, res: Response): void {
+  res.setHeader('Retry-After', '2');
+  handleError(req, res, 503, 'BTG address index is catching up or unavailable');
+}
+
+async function sendIndexResult(req: Request, res: Response, result: unknown): Promise<void> {
+  if (res.locals.btgElectrumTip && bitcoinApi instanceof ElectrumApi &&
+      res.locals.btgElectrumTip !== await bitcoinApi.$getAlignedTip(true)) {
+    indexUnavailable(req, res);
+    return;
+  }
+  res.json(result);
+}
+
 class BitcoinRoutes {
   public initRoutes(app: Application) {
+    if (config.MEMPOOL.BTG && bitcoinApi instanceof ElectrumApi) {
+      const electrum = bitcoinApi;
+      const prefix = config.MEMPOOL.API_URL_PREFIX;
+      const indexPaths = ['address/:address', 'address/:address/txs', 'address/:address/utxo',
+        'scripthash/:scripthash', 'scripthash/:scripthash/txs', 'scripthash/:scripthash/utxo',
+        'tx/:txId/merkle-proof'];
+      const readiness = prefix + 'address-index/health';
+      app.get([readiness, ...indexPaths.map(path => prefix + path)], async (req, res, next) => {
+        res.setHeader('Cache-Control', 'no-store');
+        const tip = await electrum.$getAlignedTip();
+        if (!tip) {
+          indexUnavailable(req, res);
+        } else if (req.path === readiness) {
+          res.json({ status: 'ready', protocol: '1.4', network: config.MEMPOOL.NETWORK });
+        } else {
+          res.locals.btgElectrumTip = tip;
+          next();
+        }
+      });
+    }
+
     app
+      .get(config.MEMPOOL.API_URL_PREFIX + 'notarizations', getBtgNotarizations)
       .get(config.MEMPOOL.API_URL_PREFIX + 'transaction-times', this.getTransactionTimes)
-      .get(config.MEMPOOL.API_URL_PREFIX + 'cpfp/:txId', this.$getCpfpInfo)
-      .get(config.MEMPOOL.API_URL_PREFIX + 'difficulty-adjustment', this.getDifficultyChange)
-      .get(config.MEMPOOL.API_URL_PREFIX + 'fees/recommended', this.getRecommendedFees)
-      .get(config.MEMPOOL.API_URL_PREFIX + 'fees/precise', this.getPreciseRecommendedFees)
-      .get(config.MEMPOOL.API_URL_PREFIX + 'fees/mempool-blocks', this.getMempoolBlocks)
       .get(config.MEMPOOL.API_URL_PREFIX + 'backend-info', this.getBackendInfo)
       .get(config.MEMPOOL.API_URL_PREFIX + 'init-data', this.getInitData)
       .get(config.MEMPOOL.API_URL_PREFIX + 'validate-address/:address', this.validateAddress)
-      .get(config.MEMPOOL.API_URL_PREFIX + 'tx/:txId/rbf', this.getRbfHistory)
       .get(config.MEMPOOL.API_URL_PREFIX + 'tx/:txId/cached', this.getCachedTx)
-      .get(config.MEMPOOL.API_URL_PREFIX + 'replacements', this.getRbfReplacements)
-      .get(config.MEMPOOL.API_URL_PREFIX + 'fullrbf/replacements', this.getFullRbfReplacements)
       .post(config.MEMPOOL.API_URL_PREFIX + 'tx/push', this.$postTransactionForm)
       .get(config.MEMPOOL.API_URL_PREFIX + 'blocks', this.getBlocks.bind(this))
       .get(config.MEMPOOL.API_URL_PREFIX + 'blocks/:height', this.getBlocks.bind(this))
@@ -60,14 +91,25 @@ class BitcoinRoutes {
       .get(config.MEMPOOL.API_URL_PREFIX + 'chain-tips', this.getChainTips.bind(this))
       .get(config.MEMPOOL.API_URL_PREFIX + 'stale-tips', this.getStaleTips.bind(this))
       .post(config.MEMPOOL.API_URL_PREFIX + 'prevouts', this.$getPrevouts)
-      .post(config.MEMPOOL.API_URL_PREFIX + 'cpfp', this.getCpfpLocalTxs)
-      // Temporarily add txs/package endpoint for all backends until esplora supports it
-      .post(config.MEMPOOL.API_URL_PREFIX + 'txs/package', this.$submitPackage)
       // Internal routes
       .get(config.MEMPOOL.API_URL_PREFIX + 'internal/blocks/definition/list', this.getBlockDefinitionHashes)
       .get(config.MEMPOOL.API_URL_PREFIX + 'internal/blocks/definition/current', this.getCurrentBlockDefinitionHash)
       .get(config.MEMPOOL.API_URL_PREFIX + 'internal/blocks/:definitionHash', this.getBlocksByDefinitionHash)
       ;
+
+      if (!config.MEMPOOL.BTG) {
+        app
+          .get(config.MEMPOOL.API_URL_PREFIX + 'cpfp/:txId', this.$getCpfpInfo)
+          .get(config.MEMPOOL.API_URL_PREFIX + 'difficulty-adjustment', this.getDifficultyChange)
+          .get(config.MEMPOOL.API_URL_PREFIX + 'fees/recommended', this.getRecommendedFees)
+          .get(config.MEMPOOL.API_URL_PREFIX + 'fees/precise', this.getPreciseRecommendedFees)
+          .get(config.MEMPOOL.API_URL_PREFIX + 'fees/mempool-blocks', this.getMempoolBlocks)
+          .get(config.MEMPOOL.API_URL_PREFIX + 'tx/:txId/rbf', this.getRbfHistory)
+          .get(config.MEMPOOL.API_URL_PREFIX + 'replacements', this.getRbfReplacements)
+          .get(config.MEMPOOL.API_URL_PREFIX + 'fullrbf/replacements', this.getFullRbfReplacements)
+          .post(config.MEMPOOL.API_URL_PREFIX + 'cpfp', this.getCpfpLocalTxs)
+          .post(config.MEMPOOL.API_URL_PREFIX + 'txs/package', this.$submitPackage);
+      }
 
       if (config.MEMPOOL.BACKEND !== 'esplora') {
         app
@@ -483,7 +525,7 @@ class BitcoinRoutes {
 
   private async getBlocks(req: Request, res: Response) {
     try {
-      if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest'].includes(config.MEMPOOL.NETWORK)) { // Bitcoin
+      if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest', 'notarynet'].includes(config.MEMPOOL.NETWORK)) { // Bitcoin
         const height = req.params.height === undefined ? undefined : parseInt(req.params.height, 10);
         res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
         res.json(await blocks.$getBlocks(height, 15));
@@ -497,7 +539,7 @@ class BitcoinRoutes {
 
   private async getBlocksByBulk(req: Request, res: Response) {
     try {
-      if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest'].includes(config.MEMPOOL.NETWORK) === false) { // Liquid - Not implemented
+      if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest', 'notarynet'].includes(config.MEMPOOL.NETWORK) === false) { // Liquid - Not implemented
         handleError(req, res, 404, `This API is only available for Bitcoin networks`);
         return;
       }
@@ -539,7 +581,7 @@ class BitcoinRoutes {
 
   private async getChainTips(req: Request, res: Response) {
     try {
-      if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest'].includes(config.MEMPOOL.NETWORK)) { // Bitcoin
+      if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest', 'notarynet'].includes(config.MEMPOOL.NETWORK)) { // Bitcoin
         res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
         const tips = await chainTips.getChainTips();
         if (tips.length > 0) {
@@ -559,7 +601,7 @@ class BitcoinRoutes {
 
   private async getStaleTips(req: Request, res: Response) {
     try {
-      if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest'].includes(config.MEMPOOL.NETWORK)) { // Bitcoin
+      if (['mainnet', 'testnet', 'signet', 'testnet4', 'regtest', 'notarynet'].includes(config.MEMPOOL.NETWORK)) { // Bitcoin
         res.setHeader('Expires', new Date(Date.now() + 1000 * 60).toUTCString());
         const tips = await chainTips.getStaleTips();
         if (tips.length > 0) {
@@ -662,7 +704,7 @@ class BitcoinRoutes {
 
     try {
       const addressData = await bitcoinApi.$getAddress(req.params.address);
-      res.json(addressData);
+      await sendIndexResult(req, res, addressData);
     } catch (e) {
       if (e instanceof Error && e.message === 'Invalid Bitcoin address') {
         res.status(400).send(e.message);
@@ -692,7 +734,7 @@ class BitcoinRoutes {
         lastTxId = req.query.after_txid;
       }
       const transactions = await bitcoinApi.$getAddressTransactions(req.params.address, lastTxId);
-      res.json(transactions);
+      await sendIndexResult(req, res, transactions);
     } catch (e) {
       if (e instanceof Error && e.message === 'Invalid Bitcoin address') {
         res.status(400).send(e.message);
@@ -718,7 +760,7 @@ class BitcoinRoutes {
 
     try {
       const addressData = await bitcoinApi.$getAddressUtxos(req.params.address);
-      res.json(addressData);
+      await sendIndexResult(req, res, addressData);
     } catch (e) {
       if (e instanceof Error && e.message === 'Invalid Bitcoin address') {
         res.status(400).send(e.message);
@@ -753,7 +795,7 @@ class BitcoinRoutes {
       // electrum expects scripthashes in little-endian
       const electrumScripthash = req.params.scripthash.match(/../g)?.reverse().join('') ?? '';
       const addressData = await bitcoinApi.$getScriptHash(electrumScripthash);
-      res.json(addressData);
+      await sendIndexResult(req, res, addressData);
     } catch (e) {
       if (e instanceof Error && e.message && (e.message.indexOf('too long') > 0 || e.message.indexOf('confirmed status') > 0)) {
         handleError(req, res, 413, e.message);
@@ -781,7 +823,7 @@ class BitcoinRoutes {
         lastTxId = req.query.after_txid;
       }
       const transactions = await bitcoinApi.$getScriptHashTransactions(electrumScripthash, lastTxId);
-      res.json(transactions);
+      await sendIndexResult(req, res, transactions);
     } catch (e) {
       if (e instanceof Error && e.message && (e.message.indexOf('too long') > 0 || e.message.indexOf('confirmed status') > 0)) {
         handleError(req, res, 413, e.message);
@@ -805,7 +847,7 @@ class BitcoinRoutes {
       // electrum expects scripthashes in little-endian
       const electrumScripthash = req.params.scripthash.match(/../g)?.reverse().join('') ?? '';
       const addressData = await bitcoinApi.$getScriptHashUtxos(electrumScripthash);
-      res.json(addressData);
+      await sendIndexResult(req, res, addressData);
     } catch (e) {
       if (e instanceof Error && e.message && (e.message.indexOf('too long') > 0 || e.message.indexOf('confirmed status') > 0)) {
         handleError(req, res, 413, e.message);
@@ -1040,7 +1082,7 @@ class BitcoinRoutes {
     }
     try {
       const result = await bitcoinApi.$getTransactionMerkleProof(req.params.txId);
-      res.json(result);
+      await sendIndexResult(req, res, result);
     } catch (e) {
       handleError(req, res, 500, e instanceof Error ? e.message : 'Failed to get transaction merkle proof');
     }
@@ -1086,7 +1128,15 @@ class BitcoinRoutes {
   private async $testTransactions(req: Request, res: Response) {
     try {
       const rawTxs = Common.getTransactionsFromRequest(req);
-      const maxfeerate = parseFloat(req.query.maxfeerate as string);
+      if (config.MEMPOOL.BTG && rawTxs.length !== 1) {
+        handleError(req, res, 400, 'BTG Core accepts exactly one transaction for preview');
+        return;
+      }
+      const maxfeerate = req.query.maxfeerate === undefined ? undefined : Number(req.query.maxfeerate);
+      if (maxfeerate !== undefined && (!Number.isFinite(maxfeerate) || maxfeerate < 0)) {
+        handleError(req, res, 400, 'Invalid maximum fee rate');
+        return;
+      }
       const result = await bitcoinApi.$testMempoolAccept(rawTxs, maxfeerate);
       res.send(result);
     } catch (e: any) {
@@ -1144,7 +1194,7 @@ class BitcoinRoutes {
                 scriptpubkey: rawPrevout.scriptPubKey.hex,
                 scriptpubkey_asm: rawPrevout.scriptPubKey.asm ? transactionUtils.convertScriptSigAsm(rawPrevout.scriptPubKey.hex) : '',
                 scriptpubkey_type: transactionUtils.translateScriptPubKeyType(rawPrevout.scriptPubKey.type),
-                scriptpubkey_address: rawPrevout.scriptPubKey && rawPrevout.scriptPubKey.address ? rawPrevout.scriptPubKey.address : '',
+                scriptpubkey_address: BitcoinApi.getOutputAddress(rawPrevout.scriptPubKey),
               };
               unconfirmed = false;
             }

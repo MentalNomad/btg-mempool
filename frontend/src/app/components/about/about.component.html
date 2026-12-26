@@ -4,12 +4,21 @@
     <span style="margin-left: auto; margin-right: -20px; margin-bottom: -20px">&reg;</span>
     <img class="logo" src="/resources/mempool-logo-bigger.png" />
     <div class="version">
-      <span>v{{ packetJsonVersion }} [<a href="https://github.com/mempool/mempool/commit/{{ frontendGitCommitHash }}">{{ frontendGitCommitHash }}</a>]</span>
+      @if (stateService.env.CURRENCY_CODE === 'BTG') {
+        <span>v{{ packetJsonVersion }} [{{ frontendGitCommitHash }}]</span>
+      } @else {
+        <span>v{{ packetJsonVersion }} [<a href="https://github.com/mempool/mempool/commit/{{ frontendGitCommitHash }}">{{ frontendGitCommitHash }}</a>]</span>
+      }
       <span *ngIf="stateService.env.GIT_COMMIT_HASH_MEMPOOL_SPACE">[{{ stateService.env.GIT_COMMIT_HASH_MEMPOOL_SPACE }}]</span>
     </div>
   </div>
 
   <div class="about-text">
+    @if (stateService.env.CURRENCY_CODE === 'BTG') {
+      <h5>Bitcoin Gold Explorer</h5>
+      <p>Derived from The Mempool Open Source Project, with Bitcoin Gold changes dated 6 November 2026. This fork is distributed under the GNU Affero General Public License.</p>
+      <p><a href="/source.tar.gz" download>Download this build’s corresponding source</a></p>
+    }
     <h5><ng-container i18n="about.about-the-project">The Mempool Open Source Project</ng-container><ng-template [ngIf]="locale.substr(0, 2) === 'en'"> &reg;</ng-template></h5>
     <p i18n>Our mempool and blockchain explorer for the Bitcoin community, focusing on the transaction fee market and multi-layer ecosystem, completely self-hosted without any trusted third-parties.</p>
     <h5><ng-container i18n="shared.be-your-own-explorer">Be your own explorer</ng-container><ng-template [ngIf]="locale.substr(0, 2) === 'en'">&trade;</ng-template></h5>

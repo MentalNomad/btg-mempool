@@ -251,6 +251,14 @@ nav {
   display: flex;
 }
 
+.brand-title {
+  align-self: center;
+  margin-left: 0.5rem;
+  color: #fff;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .mempool-logo, app-svg-images {
   align-self: center;
   width: 140px;

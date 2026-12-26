@@ -24,7 +24,7 @@
             <span *ngSwitchCase="'testnet4'" class="network testnet"><span class="name">Bitcoin Testnet4</span><app-svg-images name="testnet4" width="35" height="35" viewBox="0 0 65 65" style="display: inline-block" class="mainnet ml-2"></app-svg-images></span>
             <span *ngSwitchCase="'liquid'" class="network liquid"><span class="name">Liquid</span><app-svg-images name="liquid" width="35" height="35" viewBox="0 0 125 125" style="display: inline-block" class="mainnet ml-2"></app-svg-images></span>
             <span *ngSwitchCase="'liquidtestnet'" class="network liquidtestnet"><span class="name">Liquid Testnet</span><app-svg-images name="liquidtestnet" width="35" height="35" viewBox="0 0 125 125" style="display: inline-block" class="mainnet ml-2"></app-svg-images></span>
-            <span *ngSwitchDefault class="network mainnet"><span class="name">Bitcoin</span><app-svg-images name="bitcoin" width="35" height="35" viewBox="0 0 65 65" style="display: inline-block" class="mainnet ml-2"></app-svg-images></span>
+            <span *ngSwitchDefault class="network mainnet"><span class="name">{{ stateService.env.CURRENCY_CODE === 'BTG' ? 'Bitcoin Gold' : 'Bitcoin' }}</span><img *ngIf="stateService.env.CURRENCY_CODE === 'BTG'; else bitcoinIcon" src="/resources/btg-logo.svg" width="35" height="35" class="ml-2"><ng-template #bitcoinIcon><app-svg-images name="bitcoin" width="35" height="35" viewBox="0 0 65 65" style="display: inline-block" class="mainnet ml-2"></app-svg-images></ng-template></span>
           </div>
         }
       </div>
@@ -64,7 +64,7 @@
             </div>
           </div>
           @if (!replaced) {
-            <div class="field narrower">
+            <div class="field narrower" *ngIf="stateService.env.FEE_RECOMMENDATIONS_ENABLED !== false">
               <div class="label" i18n="transaction.eta|Transaction ETA">ETA</div>
               <div class="value">
                 <ng-container *ngIf="(ETA$ | async) as eta; else etaSkeleton">

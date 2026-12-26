@@ -166,9 +166,11 @@ export class TrackerComponent implements OnInit, OnDestroy {
 
     this.acceleratorAvailable = this.stateService.env.OFFICIAL_MEMPOOL_SPACE && this.stateService.env.ACCELERATOR && this.stateService.network === '';
 
-    this.miningService.getMiningStats('1w').subscribe(stats => {
-      this.miningStats = stats;
-    });
+    if (this.stateService.env.MINING_DASHBOARD) {
+      this.miningService.getMiningStats('1w').subscribe(stats => {
+        this.miningStats = stats;
+      });
+    }
 
     this.enterpriseService.page();
 
@@ -288,7 +290,9 @@ export class TrackerComponent implements OnInit, OnDestroy {
         this.waitingForTransaction = false;
         this.transactionTime = tx.firstSeen || 0;
 
-        this.fetchRbfHistory$.next(this.tx.txid);
+        if (this.stateService.env.RBF_ENABLED !== false) {
+          this.fetchRbfHistory$.next(this.tx.txid);
+        }
         this.txChanged$.next(true);
       }
     });
@@ -445,7 +449,7 @@ export class TrackerComponent implements OnInit, OnDestroy {
           this.seoService.setTitle(
             $localize`:@@bisq.transaction.browser-title:Transaction: ${this.txId}:INTERPOLATION:`
           );
-          const network = this.stateService.network === 'liquid' || this.stateService.network === 'liquidtestnet' ? 'Liquid' : 'Bitcoin';
+          const network = this.stateService.network === 'liquid' || this.stateService.network === 'liquidtestnet' ? 'Liquid' : (this.stateService.env.CURRENCY_CODE === 'BTG' ? 'Bitcoin Gold' : 'Bitcoin');
           const seoDescription = seoDescriptionNetwork(this.stateService.network);
           this.seoService.setDescription($localize`:@@meta.description.bitcoin.transaction:Get real-time status, addresses, fees, script info, and more for ${network}${seoDescription} transaction with txid ${this.txId}.`);
           this.resetTransaction();
@@ -522,7 +526,9 @@ export class TrackerComponent implements OnInit, OnDestroy {
             this.stateService.markBlock$.next({
               blockHeight: tx.status.block_height,
             });
-            this.fetchCpfp$.next(this.tx.txid);
+            if (this.stateService.env.CPFP_ENABLED !== false) {
+              this.fetchCpfp$.next(this.tx.txid);
+            }
           } else {
             const txFeePerVSize = getUnacceleratedFeeRate(this.tx, this.tx.acceleration || this.mempoolPosition?.accelerated);
             if (tx.cpfpChecked) {
@@ -538,11 +544,13 @@ export class TrackerComponent implements OnInit, OnDestroy {
               });
               const hasRelatives = !!(tx.ancestors?.length || tx.bestDescendant);
               this.hasEffectiveFeeRate = hasRelatives || (tx.effectiveFeePerVsize && (Math.abs(tx.effectiveFeePerVsize - tx.feePerVsize) > 0.01));
-            } else {
+            } else if (this.stateService.env.CPFP_ENABLED !== false) {
               this.fetchCpfp$.next(this.tx.txid);
             }
           }
-          this.fetchRbfHistory$.next(this.tx.txid);
+          if (this.stateService.env.RBF_ENABLED !== false) {
+            this.fetchRbfHistory$.next(this.tx.txid);
+          }
           this.currencyChangeSubscription?.unsubscribe();
           this.currencyChangeSubscription = this.stateService.fiatCurrency$.pipe(
             switchMap((currency) => {
@@ -760,10 +768,12 @@ export class TrackerComponent implements OnInit, OnDestroy {
     this.isAcceleration = (this.tx.acceleration || (this.accelerationInfo && this.pool && this.accelerationInfo.pools.some(pool => (pool === this.pool.id))));
     if (this.isAcceleration) {
       // this immediately returns cached stats if we fetched them recently
-      this.miningService.getMiningStats('1w').subscribe(stats => {
-        this.miningStats = stats;
-        this.isAccelerated$.next(this.isAcceleration); // hack to trigger recalculation of ETA without adding another source observable
-      });
+      if (this.stateService.env.MINING_DASHBOARD) {
+        this.miningService.getMiningStats('1w').subscribe(stats => {
+          this.miningStats = stats;
+        });
+      }
+      this.isAccelerated$.next(this.isAcceleration); // hack to trigger recalculation of ETA without adding another source observable
       this.accelerationFlowCompleted = true;
     }
     this.isAccelerated$.next(this.isAcceleration);

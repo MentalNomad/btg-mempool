@@ -157,6 +157,7 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
   featuresEnabled: boolean;
   segwitEnabled: boolean;
   rbfEnabled: boolean;
+  cpfpEnabled = true;
   taprootEnabled: boolean;
   hasEffectiveFeeRate: boolean;
   accelerateCtaType: 'alert' | 'button' = 'button';
@@ -236,7 +237,7 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
 
     this.hideAccelerationSummary = this.stateService.isMempoolSpaceBuild ? this.storageService.getValue('hide-accelerator-pref') == 'true' : true;
 
-    if (!this.stateService.isLiquid()) {
+    if (!this.stateService.isLiquid() && this.stateService.env.MINING_DASHBOARD) {
       this.miningService.getMiningStats('1m').subscribe(stats => {
         this.miningStats = stats;
       });
@@ -368,7 +369,9 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
         this.transactionTime = tx.firstSeen || 0;
         this.setupGraph();
 
-        this.fetchRbfHistory$.next(this.tx.txid);
+        if (this.stateService.env.RBF_ENABLED !== false) {
+          this.fetchRbfHistory$.next(this.tx.txid);
+        }
         this.txRbfInfoSubscription = this.stateService.txRbfInfo$.subscribe((rbfInfo) => {
           if (this.tx) {
             this.rbfInfo = rbfInfo;
@@ -570,7 +573,7 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
             }
           }
 
-          if (this.stateService.network === '') {
+          if (this.stateService.network === '' && this.stateService.env.MINING_DASHBOARD) {
             if (!this.mempoolPosition.accelerated) {
               if (!this.accelerationFlowCompleted && !this.hideAccelerationSummary && !this.showAccelerationSummary) {
                 this.miningService.getMiningStats('1m').subscribe(stats => {
@@ -630,7 +633,7 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
           this.seoService.setTitle(
             $localize`:@@bisq.transaction.browser-title:Transaction: ${this.txId}:INTERPOLATION:`
           );
-          const network = this.stateService.network === 'liquid' || this.stateService.network === 'liquidtestnet' ? 'Liquid' : 'Bitcoin';
+          const network = this.stateService.network === 'liquid' || this.stateService.network === 'liquidtestnet' ? 'Liquid' : (this.stateService.env.CURRENCY_CODE === 'BTG' ? 'Bitcoin Gold' : 'Bitcoin');
           const seoDescription = seoDescriptionNetwork(this.stateService.network);
           this.seoService.setDescription($localize`:@@meta.description.bitcoin.transaction:Get real-time status, addresses, fees, script info, and more for ${network}${seoDescription} transaction with txid ${this.txId}.`);
           this.resetTransaction();
@@ -718,7 +721,9 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
             this.stateService.markBlock$.next({
               blockHeight: tx.status.block_height,
             });
-            this.fetchCpfp$.next(this.tx.txid);
+            if (this.stateService.env.CPFP_ENABLED !== false) {
+              this.fetchCpfp$.next(this.tx.txid);
+            }
           } else {
             const txFeePerVSize = getUnacceleratedFeeRate(this.tx, this.tx.acceleration || this.mempoolPosition?.accelerated);
             if (tx.cpfpChecked) {
@@ -734,11 +739,13 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
               });
               const hasRelatives = !!(tx.ancestors?.length || tx.bestDescendant || tx.descendants);
               this.hasEffectiveFeeRate = hasRelatives || (tx.effectiveFeePerVsize && tx.effectiveFeePerVsize !== (this.tx.fee / (this.tx.weight / 4)) && tx.effectiveFeePerVsize !== (tx.fee / Math.ceil(tx.weight / 4)));
-            } else {
+            } else if (this.stateService.env.CPFP_ENABLED !== false) {
               this.fetchCpfp$.next(this.tx.txid);
             }
           }
-          this.fetchRbfHistory$.next(this.tx.txid);
+          if (this.stateService.env.RBF_ENABLED !== false) {
+            this.fetchRbfHistory$.next(this.tx.txid);
+          }
           this.currencyChangeSubscription?.unsubscribe();
           this.currencyChangeSubscription = this.stateService.fiatCurrency$.pipe(
             switchMap((currency) => {
@@ -980,7 +987,7 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
         this.accelerationFlowCompleted = true;
       }
     }
-    if (this.isAcceleration) {
+    if (this.isAcceleration && this.stateService.env.MINING_DASHBOARD) {
       // this immediately returns cached stats if we fetched them recently
       this.miningService.getMiningStats('1m').subscribe(stats => {
         this.miningStats = stats;
@@ -991,10 +998,11 @@ export class TransactionComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   setFeatures(): void {
+    this.cpfpEnabled = this.stateService.env.CPFP_ENABLED !== false;
     if (this.tx) {
       this.segwitEnabled = !this.tx.status.confirmed || isFeatureActive(this.stateService.network, this.tx.status.block_height, 'segwit');
       this.taprootEnabled = !this.tx.status.confirmed || isFeatureActive(this.stateService.network, this.tx.status.block_height, 'taproot');
-      this.rbfEnabled = !this.tx.status.confirmed || isFeatureActive(this.stateService.network, this.tx.status.block_height, 'rbf');
+      this.rbfEnabled = this.stateService.env.RBF_ENABLED !== false && (!this.tx.status.confirmed || isFeatureActive(this.stateService.network, this.tx.status.block_height, 'rbf'));
       const txHeight = this.tx.status?.block_height || (this.stateService.latestBlockHeight >= 0 ? this.stateService.latestBlockHeight + 1 : null);
       this.tx.flags = getTransactionFlags(this.tx, null, null, txHeight, this.stateService.network);
       this.filters = this.tx.flags ? toFilters(this.tx.flags).filter(f => f.txPage) : [];

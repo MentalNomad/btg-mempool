@@ -91,6 +91,32 @@ let routes: Routes = [
     ]
   },
   {
+    path: 'notarynet',
+    children: [
+      {
+        path: '',
+        pathMatch: 'full',
+        loadChildren: () => import('@app/bitcoin-graphs.module').then(m => m.BitcoinGraphsModule),
+        data: { preload: true },
+      },
+      {
+        path: '',
+        loadChildren: () => import('@app/master-page.module').then(m => m.MasterPageModule),
+        data: { preload: true },
+      },
+      {
+        path: 'widget/wallet',
+        children: [],
+        component: AddressGroupComponent,
+        data: { networkSpecific: true },
+      },
+      {
+        path: '**',
+        redirectTo: '/notarynet'
+      },
+    ]
+  },
+  {
     path: 'signet',
     children: [
       {
@@ -226,7 +252,7 @@ let routes: Routes = [
       },
     ],
   },
-  {
+  ...(browserWindowEnv.PROJECTED_BLOCKS_ENABLED !== false ? [{
     path: 'clock',
     redirectTo: 'clock/mempool/0'
   },
@@ -237,15 +263,15 @@ let routes: Routes = [
   {
     path: 'clock/:mode/:index',
     component: ClockComponent,
-  },
+  }] : []),
   {
     path: 'view/block/:id',
     component: BlockViewComponent,
   },
-  {
+  ...(browserWindowEnv.PROJECTED_BLOCKS_ENABLED !== false ? [{
     path: 'view/mempool-block/:index',
     component: MempoolBlockViewComponent,
-  },
+  }] : []),
   {
     path: 'view/blocks',
     component: EightBlocksComponent,

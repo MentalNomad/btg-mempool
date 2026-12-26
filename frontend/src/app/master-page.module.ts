@@ -1,5 +1,6 @@
 import { NgModule } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { Routes, RouterModule, ActivatedRouteSnapshot, RouterStateSnapshot } from '@angular/router';
 import { MasterPageComponent } from '@components/master-page/master-page.component';
 import { SharedModule } from '@app/shared/shared.module';
@@ -17,6 +18,7 @@ import { ServerStatusComponent } from '@components/server-health/server-status.c
 import { FaucetComponent } from '@components/faucet/faucet.component';
 import { SimpleProofWidgetComponent } from '@components/simpleproof-widget/simpleproof-widget.component';
 import { SimpleProofCuboWidgetComponent } from '@components/simpleproof-widget/simpleproof-cubo-widget.component';
+import { NotarizationsComponent } from '@components/notarizations/notarizations.component';
 
 const browserWindow = window || {};
 // @ts-ignore
@@ -60,10 +62,11 @@ const routes: Routes = [
         path: 'blocks',
         redirectTo: 'blocks/1',
       },
-      {
+      ...(browserWindowEnv.RBF_ENABLED !== false ? [{
         path: 'rbf',
         component: RbfList,
-      },
+      }] : []),
+      ...(browserWindowEnv.NOTARYNET_ENABLED ? [{ path: 'notarizations', component: NotarizationsComponent, data: { networkSpecific: true } }] : []),
       ...(browserWindowEnv.STRATUM_ENABLED ? [{
         path: 'stratum',
         component: StartComponent,
@@ -107,11 +110,11 @@ const routes: Routes = [
         path: 'api',
         loadChildren: () => import('@app/docs/docs.module').then(m => m.DocsModule)
       },
-      {
+      ...(browserWindowEnv.LIGHTNING ? [{
         path: 'lightning',
         loadChildren: () => import('@app/lightning/lightning.module').then(m => m.LightningModule),
         data: { preload: browserWindowEnv && browserWindowEnv.LIGHTNING === true, networks: ['bitcoin'] },
-      },
+      }] : []),
       {
         path: 'tools/calculator',
         component: CalculatorComponent
@@ -175,11 +178,13 @@ export class MasterPageRoutingModule { }
 @NgModule({
   imports: [
     CommonModule,
+    FormsModule,
     MasterPageRoutingModule,
     SharedModule,
   ],
   declarations: [
     MasterPageComponent,
+    NotarizationsComponent,
   ],
   exports: [
     MasterPageComponent,
